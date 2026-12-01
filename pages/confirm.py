@@ -95,12 +95,12 @@ try:
                         f"**{t['where']}:** {plain(view['other_place'] or '-')}  \n"
                         f"**{t['when']}:** {plain(view['pickup_time'] or t['no_time'])}")
         st.markdown(f"#### {t['title']}")
-        if st.button(t["confirm"], type="primary", icon=":material/check:", use_container_width=True):
+        if st.button(t["confirm"], type="primary", icon=":material/check:", width="stretch"):
             result = store.answer_token(conn, token, "confirmed")
             if result in ("recorded", "confirmed_both"):
                 st.session_state["answered"] = {**answered, token: "confirmed"}
             st.rerun()
-        if st.button(t["cant"], icon=":material/event_busy:", use_container_width=True):
+        if st.button(t["cant"], icon=":material/event_busy:", width="stretch"):
             result = store.answer_token(conn, token, "cant_make_it")
             if result == "recorded":
                 st.session_state["answered"] = {**answered, token: "cant_make_it"}

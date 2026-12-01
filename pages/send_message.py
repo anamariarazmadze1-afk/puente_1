@@ -147,7 +147,7 @@ def thanks_screen(outcome: dict) -> None:
         st.info(res["follow_up_question"], icon=":material/help:")
     if outcome["phone"]:
         st.caption(t["call_back"])
-    st.button(t["another"], icon=":material/chat:", use_container_width=True, on_click=reset)
+    st.button(t["another"], icon=":material/chat:", width="stretch", on_click=reset)
 
 
 def red_screen(outcome: dict) -> None:
@@ -160,7 +160,7 @@ def red_screen(outcome: dict) -> None:
                 f'<p>{html.escape(". ".join(first.split(". ")[1:]))}<br>{html.escape(". ".join(second.split(". ")[1:]))}'
                 f'</p></div>', unsafe_allow_html=True)
     with st.container(key="call112"):
-        st.link_button("Call 112", "tel:112", icon=":material/call:", use_container_width=True)
+        st.link_button("Call 112", "tel:112", icon=":material/call:", width="stretch")
     st.markdown("<p style='text-align:center;font-size:14px'>Tap to call | Pulsa para llamar</p>",
                 unsafe_allow_html=True)
     with st.container(key="waitbox"):
@@ -185,7 +185,7 @@ def surplus_screen(outcome: dict) -> None:
         for english, spanish in needed_pairs():
             st.markdown(f":primary-badge[:material/add_circle: **{english.capitalize()} | {spanish}** Needed]")
     st.caption(t["saved"])
-    st.button(t["offer_else"], icon=":material/add_circle:", type="primary", use_container_width=True,
+    st.button(t["offer_else"], icon=":material/add_circle:", type="primary", width="stretch",
               on_click=reset)
 
 
@@ -201,7 +201,7 @@ def form_screen() -> None:
     name = st.text_input(t["name"], max_chars=60, placeholder=t["name_ph"])
     phone = st.text_input(t["phone"], max_chars=20, placeholder=t["phone_ph"])
     st.caption(f":material/lock: {t['phone_note']}")
-    if st.button(t["send"], type="primary", icon=":material/send:", use_container_width=True):
+    if st.button(t["send"], type="primary", icon=":material/send:", width="stretch"):
         if not message.strip():
             st.warning(t["empty"])
             return

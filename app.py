@@ -93,6 +93,7 @@ LOGO_SVG = (  # Material "link" icon, white on the teal logo tile
 
 st.set_page_config(page_title="Puente | Coordinator", page_icon="🌉", layout="wide")
 load_api_key()
+store.init_db()  # first start (e.g. after a Streamlit Cloud restart): create the tables
 st.markdown(CSS, unsafe_allow_html=True)
 
 
@@ -170,7 +171,7 @@ def location_form(conn, message_id: str, key: str, fragment: bool) -> None:
     text = left.text_input("Add location", key=f"loc_{key}_{message_id}",
                            placeholder="Street and town, e.g. calle Colón, Valencia")
     if right.button("Save", key=f"loc_save_{key}_{message_id}", icon=":material/add_location:",
-                    use_container_width=True):
+                    width="stretch"):
         if not text.strip():
             st.error("Type a street and town first.")
             return
@@ -206,7 +207,7 @@ def require_pin() -> None:
                     '<div><b>Puente</b><br><small>Coordinator dashboard</small></div></div>', unsafe_allow_html=True)
         with st.form("pin", border=False):
             entered = st.text_input("Coordinator PIN", type="password")
-            if st.form_submit_button("Open dashboard", type="primary", use_container_width=True):
+            if st.form_submit_button("Open dashboard", type="primary", width="stretch"):
                 if hmac.compare_digest(entered.encode(), pin.encode()):
                     st.session_state["coordinator"] = True
                     st.rerun()
@@ -382,7 +383,7 @@ def offer_counts(pending: list[dict]) -> dict[int, int]:
 def approve_reject(conn, m: dict, key: str) -> None:
     approve, reject = st.columns(2)
     if approve.button("Approve", key=f"approve_{key}_{m['id']}", type="primary", icon=":material/check:",
-                      use_container_width=True):
+                      width="stretch"):
         try:
             qty = store.approve_match(conn, m["id"])
             st.session_state["queue_notice"] = (
@@ -391,7 +392,7 @@ def approve_reject(conn, m: dict, key: str) -> None:
         except ValueError as err:
             st.session_state["queue_notice"] = ("warn", f"Could not approve: {err}. Find matches again.")
         st.rerun()  # full rerun: the Active matches tab below the live panel must update too
-    if reject.button("Reject", key=f"reject_{key}_{m['id']}", icon=":material/close:", use_container_width=True):
+    if reject.button("Reject", key=f"reject_{key}_{m['id']}", icon=":material/close:", width="stretch"):
         store.reject_match(conn, m["id"])
         st.rerun(scope="fragment")
 
@@ -462,7 +463,7 @@ def match_queue(conn) -> None:
         need_card(conn, group, index, len(groups), counts)
     hidden = len(groups) - len(shown)
     if hidden and st.button(f"Show {hidden} more need{'s' if hidden != 1 else ''}", type="tertiary",
-                            use_container_width=True):
+                            width="stretch"):
         st.session_state["show_all_matches"] = True
         st.rerun(scope="fragment")
 
@@ -489,7 +490,7 @@ def need_matching(conn, msg: dict, it: dict, pending: list[dict], counts: dict[i
     options = [m for m in pending if m["need_item_id"] == it["id"]]
     result = st.session_state.get(f"find_result_{it['id']}")
     if st.button("Find matches again" if options else "Find matches", key=f"find_need_{it['id']}",
-                 type="secondary" if options else "primary", icon=":material/search:", use_container_width=True,
+                 type="secondary" if options else "primary", icon=":material/search:", width="stretch",
                  help="Runs the matcher for this need only (one small model call)."):
         with st.spinner("Looking for offers for this need…"):
             st.session_state[f"find_result_{it['id']}"] = matcher.run_for_need(conn, it["id"])
@@ -513,7 +514,7 @@ def offer_matching(conn, it: dict, pending: list[dict], counts: dict[int, int]) 
     if blocked == "unverified":
         st.warning("Verify this volunteer before matching.", icon=":material/shield:")
         if st.button("Mark verified", key=f"detail_verify_{it['id']}", type="primary",
-                     icon=":material/verified_user:", use_container_width=True):
+                     icon=":material/verified_user:", width="stretch"):
             store.mark_verified(conn, it["id"])
             st.rerun(scope="fragment")
         return
@@ -599,7 +600,7 @@ def message_detail(conn, message_id: str) -> None:
             st.markdown("<span class='puente-label'>WAITING FOR INFO</span>", unsafe_allow_html=True)
             location_form(conn, msg["id"], key="detail", fragment=True)
         elif msg["status"] in ("needs_review", "needs_follow_up") and st.button(
-                "Mark reviewed", icon=":material/check:", use_container_width=True, key="detail_reviewed"):
+                "Mark reviewed", icon=":material/check:", width="stretch", key="detail_reviewed"):
             store.set_message_status(conn, msg["id"], "reviewed")
             st.rerun(scope="fragment")
 
@@ -744,7 +745,7 @@ def all_messages_tab(conn, messages: list[dict]) -> None:
              "Urgency": URGENCY.get(m["urgency"], ("", "", m["urgency"]))[2],
              "Status": status_word(m["status"]), "Items": m["item_count"], "Location": m["location_text"] or "-",
              "Message": m["text"]} for m in messages]
-    event = st.dataframe(rows, hide_index=True, use_container_width=True, on_select="rerun",
+    event = st.dataframe(rows, hide_index=True, width="stretch", on_select="rerun",
                          selection_mode="single-row", key="all_messages")
     st.caption("Select a row to open the message in the right column.")
     selected = event.selection.rows if event else []
@@ -851,17 +852,17 @@ def active_card(conn, m: dict) -> None:
             pickup = actions[0].time_input("Pickup time", value=None, step=900, key=f"pickup_{m['id']}")
             pickup_text = pickup.strftime("%H:%M") if pickup else None
             if actions[1].button("Confirm", key=f"confirm_{m['id']}", type="primary", icon=":material/event_available:",
-                                 use_container_width=True):
+                                 width="stretch"):
                 if pickup_text:
                     run_action(lambda: store.confirm_match(conn, m["id"], pickup_text))
                 else:
                     st.error("Set a pickup time first.")
             label_notify = "Notify again" if sent else "Notify both sides"
             if actions[2].button(label_notify, key=f"notify_{m['id']}", icon=":material/sms:",
-                                 use_container_width=True, help="Simulated: creates both messages with confirm links. "
+                                 width="stretch", help="Simulated: creates both messages with confirm links. "
                                  "Older links stop working."):
                 run_action(lambda: notify.notify_both(conn, m["id"], pickup_text))
-        if actions[3].button("Done", key=f"done_{m['id']}", icon=":material/task_alt:", use_container_width=True,
+        if actions[3].button("Done", key=f"done_{m['id']}", icon=":material/task_alt:", width="stretch",
                              type="primary" if m["status"] == "confirmed" else "secondary"):
             run_action(lambda: store.complete_match(conn, m["id"]))
         with st.expander("Mark failed", icon=":material/report:"):
@@ -962,7 +963,7 @@ require_pin()
 
 tools_note, load_col, run_col, contacts_col = st.columns([4, 1.2, 1.2, 1.2], vertical_alignment="center")
 tools_note.caption("Coordinator tools")
-if load_col.button("Load seed messages", icon=":material/restart_alt:", use_container_width=True):
+if load_col.button("Load seed messages", icon=":material/restart_alt:", width="stretch"):
     conn = store.connect()
     try:
         with st.spinner("Loading seed messages…"):
@@ -971,7 +972,7 @@ if load_col.button("Load seed messages", icon=":material/restart_alt:", use_cont
         st.toast(f"Loaded {count} seed messages (no model calls).")
     finally:
         conn.close()
-if run_col.button("Run matcher", icon=":material/link:", type="primary", use_container_width=True):
+if run_col.button("Run matcher", icon=":material/link:", type="primary", width="stretch"):
     conn = store.connect()
     try:
         with st.spinner("Proposing matches for all open needs…"):
