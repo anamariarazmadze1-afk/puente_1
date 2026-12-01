@@ -12,16 +12,15 @@ from datetime import datetime
 from functools import lru_cache
 
 import anthropic
-from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from puente import guardrails, store
+from puente.settings import get_secret
 from puente.config import (
-    DEMO_NOW, LLM_EFFORT, MATCH_RADIUS_KM, MATCHER_MODEL, MAX_CANDIDATES, PROMPTS_DIR, ROOT,
+    DEMO_NOW, LLM_EFFORT, MATCH_RADIUS_KM, MATCHER_MODEL, MAX_CANDIDATES, PROMPTS_DIR,
 )
 from puente.tools.geocode import distance_km
 
-load_dotenv(ROOT / ".env")
 
 MAX_PROPOSALS = 3
 MAX_REASON_WORDS = 14  # "under 15 words" (asked in the prompt; not enforced by cutting)
@@ -118,7 +117,8 @@ def _system_prompt() -> str:
 
 @lru_cache(maxsize=1)
 def _client() -> anthropic.Anthropic:
-    return anthropic.Anthropic()
+    # Key from Streamlit secrets when deployed, else .env (puente/settings.py); never logged.
+    return anthropic.Anthropic(api_key=get_secret("ANTHROPIC_API_KEY"))
 
 
 def _open_quantity(need: dict) -> float:

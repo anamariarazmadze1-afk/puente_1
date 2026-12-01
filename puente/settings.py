@@ -1,4 +1,7 @@
-"""Read secrets from Streamlit secrets when deployed, or from .env locally (AGENTS.md, Streamlit Cloud notes)."""
+"""Read secrets from Streamlit secrets when deployed, or from .env locally (AGENTS.md, Streamlit Cloud notes).
+
+st.secrets is checked first; a missing .env file is fine (load_dotenv then does nothing).
+"""
 
 import os
 
@@ -16,7 +19,7 @@ def get_secret(name: str) -> str | None:
 
         if name in st.secrets:
             value = str(st.secrets[name])
-            os.environ.setdefault(name, value)  # so the anthropic SDK finds ANTHROPIC_API_KEY too
+            os.environ[name] = value  # Streamlit secrets win over .env / environment values
             return value
     except Exception:  # no secrets.toml locally, or not running under Streamlit
         pass

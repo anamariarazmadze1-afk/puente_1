@@ -7,16 +7,15 @@ from typing import Literal
 from uuid import uuid4
 
 import anthropic
-from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from puente import guardrails, store
+from puente.settings import get_secret
 from puente.config import (
     CANONICAL_ITEMS, CATEGORIES, DEMO_NOW, EXTRACTOR_MODEL, ITEM_TYPES, LLM_EFFORT,
-    MODEL_FLAGS, PROMPTS_DIR, ROOT, URGENCIES,
+    MODEL_FLAGS, PROMPTS_DIR, URGENCIES,
 )
 
-load_dotenv(ROOT / ".env")
 
 MAX_TOKENS = 4096
 
@@ -108,7 +107,8 @@ def _system_prompt() -> str:
 
 @lru_cache(maxsize=1)
 def _client() -> anthropic.Anthropic:
-    return anthropic.Anthropic()
+    # Key from Streamlit secrets when deployed, else .env (puente/settings.py); never logged.
+    return anthropic.Anthropic(api_key=get_secret("ANTHROPIC_API_KEY"))
 
 
 def _call_model(messages: list[dict], message_id: str) -> anthropic.types.Message:
