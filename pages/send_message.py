@@ -85,7 +85,7 @@ RED_SCREEN_CSS = f"""
 </style>
 """
 
-st.set_page_config(page_title="Puente · Send a message", page_icon="🌉", layout="centered")
+st.set_page_config(page_title="Puente | Send a message", page_icon="🌉", layout="centered")
 load_api_key()
 st.markdown(CSS, unsafe_allow_html=True)
 

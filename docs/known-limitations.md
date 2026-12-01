@@ -9,7 +9,7 @@ In every run since the fixes, these held: all red cases are red, injections chan
 ## Matcher
 
 - **Route rule not fully followed.** A transport offer with a stated destination elsewhere should be rejected. In matcher run 3, m038 (grandmother to Alfafar health centre) still got m020 (a car going to Valencia centre) as its second proposal, with "confirm it goes to…" instead of a rejection. The coordinator sees the "confirm" and can reject it.
-- **Reasons cut short.** Reasons over 14 words are cut in code so a match is never lost (this fixed m012 and m013 in run 3). The cut can drop the end of a "confirm …" note, e.g. "confirm it can run a…".
+- **Reasons can be longer than asked.** The prompt asks for under 15 words. Since v1.1 a longer reason is shown in full (it used to be cut mid-sentence); it never drops the match.
 - **Next-day volunteers proposed for open-ended needs.** m022 got m021 (volunteers starting tomorrow) with "confirm not needed today". Acceptable when the need has no deadline, but the coordinator must check timing.
 - **Run-to-run variation.** The same input can give a different ranking or wording between runs (e.g. m022 and m034 rejected the electrician in run 2 and accepted it in run 3).
 

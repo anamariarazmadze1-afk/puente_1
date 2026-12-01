@@ -28,6 +28,8 @@ def process_message(text: str, name: str | None = None, phone: str | None = None
         store.save_extraction(conn, result, text, (name or "").strip() or None, (phone or "").strip() or None,
                               DEMO_NOW.isoformat(timespec="minutes"))
         seed.locate(conn, result, quick=True)  # never waits long; failure means needs_follow_up
+        if store.flag_if_duplicate(conn, message_id):
+            result["flags"] = result["flags"] + ["duplicate_suspect"]
     finally:
         conn.close()
     return {"message_id": message_id, "result": result, "replies": replies.for_message(result, board)}

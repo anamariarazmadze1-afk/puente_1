@@ -120,7 +120,43 @@ def main() -> None:
                 pass
         conn.close()
 
-    total = 31
+        # 8. Duplicates (same what within 2 h, same phone or very similar text) and offer options.
+        conn = store.connect(Path(tmp) / "test2.db")
+        rows = [("d1", "need", "food", "+34 000 000 001", "2026-12-04T08:00", "necesitamos comida para 5, calle X"),
+                ("d2", "need", "food", "+34 000 000 001", "2026-12-04T08:30", "otra vez sin comida"),        # same phone
+                ("d3", "need", "food", None, "2026-12-04T09:00", "necesitamos comida para 5, calle X!"),       # similar text
+                ("d4", "need", "water", "+34 000 000 001", "2026-12-04T09:10", "agua por favor"),             # other what
+                ("d5", "need", "food", "+34 000 000 001", "2026-12-04T11:30", "comida"),                      # too late
+                ("o1", "offer", "food", None, "2026-12-04T09:20", "tengo comida"),
+                ("o2", "offer", "volunteer_medical", None, "2026-12-04T09:25", "soy enfermera")]
+        for mid, kind, what, ph, ts, text in rows:
+            it = item(kind, what, 5)
+            if what == "volunteer_medical":
+                it.update(category="volunteers", needs_verification=True)
+            store.save_extraction(conn, message(mid, [it]), text, None, ph, ts)
+            store.set_location(conn, mid, 39.42, -0.39)
+        check("duplicate by phone", store.find_duplicate(conn, "d2"), "d1")
+        check("duplicate by similar text", store.find_duplicate(conn, "d3"), "d1")
+        check("different what is not a duplicate", store.find_duplicate(conn, "d4"), None)
+        check("outside the 2 h window", store.find_duplicate(conn, "d5"), None)  # window 09:30-11:30: only d4 (water)
+        check("first message has no original", store.find_duplicate(conn, "d1"), None)
+        check("flag_if_duplicate returns original", store.flag_if_duplicate(conn, "d2"), "d1")
+        check("flag stored once", store.message_detail(conn, "d2")["flags"], ["duplicate_suspect"])
+        store.flag_if_duplicate(conn, "d2")
+        check("flag not doubled", store.message_detail(conn, "d2")["flags"], ["duplicate_suspect"])
+
+        from puente import matcher  # noqa: E402  (imports the SDK client lazily; no API call here)
+        o1, o2 = item_id(conn, "o1"), item_id(conn, "o2")
+        opts = matcher.offer_options(conn, o1)
+        check("food offer could fill the food needs", (opts["blocked"], sorted(n["message_id"] for n in opts["needs"])),
+              (None, ["d1", "d2", "d3", "d5"]))
+        check("unverified nurse is blocked", matcher.offer_options(conn, o2)["blocked"], "unverified")
+        store.mark_verified(conn, o2)
+        check("verified nurse is no longer blocked", matcher.offer_options(conn, o2)["blocked"], None)
+        check("a need is not an offer", matcher.offer_options(conn, item_id(conn, "d1"))["blocked"], "not_open")
+        conn.close()
+
+    total = 31 + 13
     print(f"{total - len(failures)}/{total} checks pass")
     for f in failures:
         print("FAIL", f)

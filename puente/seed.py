@@ -38,6 +38,7 @@ def load_run(conn: sqlite3.Connection, run_json: Path) -> int:
         store.save_extraction(conn, extraction, seed["text"], seed["sender_name"],
                               seed["sender_phone"], seed["timestamp"])
         locate(conn, extraction)
+        store.flag_if_duplicate(conn, extraction["message_id"])  # rows are in time order
     return len(rows)
 
 

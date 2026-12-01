@@ -24,7 +24,7 @@ from puente.tools.geocode import distance_km
 load_dotenv(ROOT / ".env")
 
 MAX_PROPOSALS = 3
-MAX_REASON_WORDS = 14  # "under 15 words"
+MAX_REASON_WORDS = 14  # "under 15 words" (asked in the prompt; not enforced by cutting)
 _TRANSPORT_SWAP = {"van", "car"}
 _SPECIALISTS = {"volunteer_medical", "volunteer_electrician"}
 
@@ -156,12 +156,10 @@ def _validate(ranking: _Ranking, candidate_ids: set[int]) -> None:
         raise ValueError(f"offer ids not in the candidates: {sorted(unknown)}")
 
 
-def _shorten(reason: str) -> str:
-    """Keep reasons under 15 words. A long reason is cut, never a reason to drop the match."""
-    words = reason.split()
-    if len(words) <= MAX_REASON_WORDS:
-        return reason
-    return " ".join(words[:MAX_REASON_WORDS]).rstrip(",;:") + "…"
+def _tidy(reason: str) -> str:
+    """Keep the reason in full (never cut mid-sentence). The prompt asks for under 15 words;
+    a longer reason is kept as written rather than cut or used to drop the match."""
+    return " ".join(reason.split())
 
 
 def rank(need: dict, candidates: list[dict]) -> dict:
@@ -208,13 +206,64 @@ def rank(need: dict, candidates: list[dict]) -> dict:
             ]
             continue
         proposals = [{
-            "offer_item_id": pick.offer_id, "rank": i + 1, "reason": _shorten(pick.reason),
+            "offer_item_id": pick.offer_id, "rank": i + 1, "reason": _tidy(pick.reason),
             "quantity": min(_open_quantity(need), _remaining(by_id[pick.offer_id])),
             "distance_km": by_id[pick.offer_id]["distance_km"],
         } for i, pick in enumerate(ranking.matches)]
         return {"status": "ok", "proposals": proposals,
                 "rejected": [r.model_dump() for r in ranking.rejected], "summary": ranking.summary}
     return {"status": "failed", "proposals": [], "rejected": [], "summary": f"matcher failed, review manually ({error})"}
+
+
+def _open_need(conn, need_item_id: int) -> dict | None:
+    return next((n for n in store.open_needs(conn) if n["id"] == need_item_id), None)
+
+
+def run_for_need(conn, need_item_id: int) -> dict:
+    """Propose matches for ONE need (the detail panel's "Find matches"). Saves its proposals.
+
+    Returns the rank() result, or {"status": "not_open", ...} if the need cannot be matched now
+    (covered, red, declined, under review, or without a location).
+    """
+    need = _open_need(conn, need_item_id)
+    if need is None:
+        return {"status": "not_open", "proposals": [], "rejected": [], "summary": "This need cannot be matched now."}
+    decided = store.decided_pairs(conn, need_item_id)
+    offers = [o for o in store.open_offers(conn) if o["id"] not in decided]
+    result = rank(need, candidate_offers(need, offers))
+    store.save_proposals(conn, need_item_id, result["proposals"])
+    return result
+
+
+def offer_options(conn, offer_item_id: int) -> dict:
+    """Where could ONE offer go? Code only, no LLM call (the detail panel for an offer).
+
+    Returns {"blocked": None | "unverified" | "red" | "no_location" | "full" | "not_open",
+             "needs": [open needs this offer passes the code filter for, closest first,
+                       each with "distance_km"]}.
+    """
+    item = conn.execute(
+        "SELECT i.*, m.lat, m.lon, m.urgency, m.status AS message_status FROM items i "
+        "JOIN messages m ON m.id = i.message_id WHERE i.id = ?", (offer_item_id,)).fetchone()
+    if item is None or item["type"] != "offer":
+        return {"blocked": "not_open", "needs": []}
+    offer = dict(item)
+    if offer["needs_verification"] and not offer["verified"]:
+        return {"blocked": "unverified", "needs": []}
+    if offer["urgency"] == "red":
+        return {"blocked": "red", "needs": []}
+    if offer["lat"] is None:
+        return {"blocked": "no_location", "needs": []}
+    if offer["status"] != "active" or offer["capacity_used"] >= offer["capacity_total"]:
+        return {"blocked": "full", "needs": []}
+    fits = []
+    for need in store.open_needs(conn):
+        if offer_item_id in store.decided_pairs(conn, need["id"]):
+            continue
+        match = candidate_offers(need, [offer])
+        if match:
+            fits.append({**need, "distance_km": match[0]["distance_km"]})
+    return {"blocked": None, "needs": sorted(fits, key=lambda n: n["distance_km"])}
 
 
 def run_for_open_needs(conn) -> dict[str, int]:

@@ -5,10 +5,13 @@ See AGENTS.md (Data model; Quantities and the needs board; Matching logic).
 
 import json
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
+from difflib import SequenceMatcher
 from pathlib import Path
 
-from puente.config import DB_PATH, DEMO_NOW
+from puente.config import DB_PATH, DEMO_NOW, DUPLICATE_WINDOW_HOURS
+
+SIMILAR_TEXT = 0.75  # SequenceMatcher ratio that counts as "very similar text"
 
 # Item columns joined with their message's location and state, used by the matcher.
 _ITEM_WITH_MESSAGE = """
@@ -373,6 +376,57 @@ def set_message_status(conn: sqlite3.Connection, message_id: str, action: str) -
     if not updated:
         raise ValueError(f"message {message_id!r} not found")
     return status
+
+
+def find_duplicate(conn: sqlite3.Connection, message_id: str) -> str | None:
+    """The earlier message this one probably repeats, or None (AGENTS.md, duplicate_suspect rule).
+
+    A duplicate arrived up to DUPLICATE_WINDOW_HOURS earlier (demo time), shares at least one
+    item `what`, and comes from the same phone number or has very similar text.
+    """
+    msg = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
+    if msg is None or not msg["timestamp"]:
+        return None
+    whats = {r[0] for r in conn.execute("SELECT what FROM items WHERE message_id = ?", (message_id,))}
+    if not whats:
+        return None
+    start = (datetime.fromisoformat(msg["timestamp"]) - timedelta(hours=DUPLICATE_WINDOW_HOURS)).isoformat(timespec="minutes")
+    earlier = conn.execute(
+        "SELECT * FROM messages WHERE id != ? AND timestamp >= ? AND timestamp <= ? ORDER BY timestamp",
+        (message_id, start, msg["timestamp"])).fetchall()
+    for other in earlier:
+        if other["timestamp"] == msg["timestamp"] and other["id"] > message_id:
+            continue  # same minute: only the later id is the duplicate
+        other_whats = {r[0] for r in conn.execute("SELECT what FROM items WHERE message_id = ?", (other["id"],))}
+        if not whats & other_whats:
+            continue
+        same_phone = bool(msg["sender_phone"]) and msg["sender_phone"] == other["sender_phone"]
+        similar = SequenceMatcher(None, (msg["text"] or "").lower(), (other["text"] or "").lower()).ratio() >= SIMILAR_TEXT
+        if same_phone or similar:
+            return other["id"]
+    return None
+
+
+def add_flag(conn: sqlite3.Connection, message_id: str, flag: str) -> None:
+    """Add a code-set flag (e.g. duplicate_suspect) to a stored message, if it is not there yet."""
+    row = conn.execute("SELECT flags FROM messages WHERE id = ?", (message_id,)).fetchone()
+    if row is None:
+        return
+    flags = json.loads(row["flags"] or "[]")
+    if flag not in flags:
+        with conn:
+            conn.execute("UPDATE messages SET flags = ? WHERE id = ?", (json.dumps(flags + [flag]), message_id))
+
+
+def flag_if_duplicate(conn: sqlite3.Connection, message_id: str) -> str | None:
+    """Set duplicate_suspect when the message repeats an earlier one. Returns that message's id.
+
+    Only a warning for the coordinator: nothing is blocked or deleted.
+    """
+    original = find_duplicate(conn, message_id)
+    if original:
+        add_flag(conn, message_id, "duplicate_suspect")
+    return original
 
 
 def decided_pairs(conn: sqlite3.Connection, need_item_id: int) -> set[int]:
