@@ -179,7 +179,100 @@ def main() -> None:
         check("need is now matchable", any(n["message_id"] == "f1" for n in store.open_needs(conn)), True)
         conn.close()
 
-    total = 31 + 13 + 1 + 5
+    # 10. v1.3 follow-up after approval: confirmed, done, failed (fresh database).
+    with tempfile.TemporaryDirectory() as tmp:
+        conn = store.connect(Path(tmp) / "follow.db")
+        for mid, it in [("n1", item("need", "water", 5)), ("o1", item("offer", "water", 3)),
+                        ("n2", item("need", "water", 2)), ("o2", item("offer", "water", 2)),
+                        ("n3", item("need", "water", 2)), ("o3", item("offer", "water", 5)),
+                        ("n4", item("need", "water", 2)), ("o4", item("offer", "water", 5))]:
+            store.save_extraction(conn, message(mid, [it]), "test")
+            store.set_location(conn, mid, 39.4545, -0.3860)
+        ids = {mid: item_id(conn, mid) for mid in ("n1", "o1", "n2", "o2", "n3", "o3", "n4", "o4")}
+        mids = {}
+        for n, o, q in [("n1", "o1", 3), ("n2", "o2", 2), ("n3", "o3", 2), ("n4", "o4", 2)]:
+            store.save_proposals(conn, ids[n], [{"offer_item_id": ids[o], "quantity": q, "reason": "t"}])
+            mids[n] = conn.execute("SELECT id FROM matches WHERE need_item_id = ?", (ids[n],)).fetchone()[0]
+            store.approve_match(conn, mids[n])
+
+        def raises(action) -> bool:
+            try:
+                action()
+            except ValueError:
+                return True
+            return False
+
+        # Confirm needs HH:MM; covered amounts still count while confirmed.
+        check("confirm rejects a bad time", raises(lambda: store.confirm_match(conn, mids["n1"], "noon")), True)
+        store.confirm_match(conn, mids["n1"], "12:30")
+        m = row(conn, "matches", mids["n1"])
+        check("confirmed with pickup time", (m["status"], m["pickup_time"]), ("confirmed", "12:30"))
+        check("confirm twice is refused", raises(lambda: store.confirm_match(conn, mids["n1"], "13:00")), True)
+        check("need still partly covered while confirmed",
+              next(n["covered"] for n in store.open_needs(conn) if n["id"] == ids["n1"]), 3)
+
+        # Failed (no-show): capacity goes back to the offer, the need reopens.
+        store.fail_match(conn, mids["n1"], "no_show", "nobody came")
+        check("failed match restores offer capacity",
+              (row(conn, "items", ids["o1"])["capacity_used"], row(conn, "items", ids["o1"])["status"]), (0, "active"))
+        check("failed match reopens the need", row(conn, "items", ids["n1"])["status"], "active")
+        check("failed match is final", raises(lambda: store.complete_match(conn, mids["n1"])), True)
+        check("events: approved, confirmed, failed",
+              [(e["to_status"], e["reason"]) for e in store.match_history(conn, mids["n1"])],
+              [("approved", None), ("confirmed", None), ("failed", "no_show")])
+        check("unknown reason refused", raises(lambda: store.fail_match(conn, mids["n2"], "bored")), True)
+
+        # Done: the need stays covered and the match leaves the active list.
+        store.complete_match(conn, mids["n2"])
+        check("done keeps the need covered", row(conn, "items", ids["n2"])["status"], "covered")
+        check("done need is not open", any(n["id"] == ids["n2"] for n in store.open_needs(conn)), False)
+
+        # Offer not real: offer declined and flagged; the need reopens.
+        store.fail_match(conn, mids["n3"], "offer_not_real")
+        check("fake offer declined", row(conn, "items", ids["o3"])["status"], "declined")
+        check("fake offer flagged", "offer_not_real" in row(conn, "messages", "o3")["flags"], True)
+        check("need reopened after fake offer", row(conn, "items", ids["n3"])["status"], "active")
+
+        # Need already solved: the need is covered, the offer gets its capacity back.
+        store.fail_match(conn, mids["n4"], "need_already_solved")
+        check("solved need is covered", row(conn, "items", ids["n4"])["status"], "covered")
+        check("solved need message matched", row(conn, "messages", "n4")["status"], "matched")
+        check("offer free again", row(conn, "items", ids["o4"])["capacity_used"], 0)
+
+        check("counters", store.match_counts(conn), {"approved": 0, "confirmed": 0, "done": 1, "failed": 3})
+        check("active list empty", store.active_matches(conn), [])
+        check("finished list", sorted(m["id"] for m in store.finished_matches(conn)), sorted(mids.values()))
+        check("map lines: only done remains", [(m["need_message"], m["status"]) for m in store.match_lines(conn)],
+              [("n2", "done")])
+
+        # Run summary (code only): unverified nurse in range, nothing in range, red, no location.
+        def vol(kind: str) -> dict:
+            return item(kind, "volunteer_medical", 1) | {"category": "volunteers", "needs_verification": kind == "offer"}
+
+        store.save_extraction(conn, message("v1", [vol("need")]), "need a nurse")
+        store.save_extraction(conn, message("v2", [vol("offer")]), "I am a nurse")
+        store.save_extraction(conn, message("g1", [item("need", "generator", 1)]), "need a generator")
+        store.save_extraction(conn, message("r1", [item("need", "water", 1)]) | {"urgency": "red"}, "trapped")
+        store.save_extraction(conn, message("w1", [item("need", "water", 1)]), "no place")
+        for mid in ("v1", "v2", "g1", "r1"):
+            store.set_location(conn, mid, 39.4545, -0.3860)
+        from puente import matcher  # noqa: E402
+        offers = store.open_offers(conn)
+        runs = []
+        for need in store.open_needs(conn):
+            cands = matcher.candidate_offers(need, offers)
+            fake = {"proposals": [{"x": 1}] if need["message_id"] == "n1" else []}
+            runs.append((need, cands, fake))
+        summary = matcher.explain_run(conn, runs, offers)
+        check("summary with options", summary["with_options"], ["n1"])
+        check("summary none fit", summary["none_fit"], ["n3"])
+        check("summary unverified only", summary["needs_verification"], ["v1"])
+        check("summary nothing in range", summary["no_offer_in_range"], ["g1"])
+        check("summary red", summary["red"], ["r1"])
+        check("summary waiting for location", summary["waiting_for_location"], ["w1"])
+        conn.close()
+
+    total = 31 + 13 + 1 + 5 + 27
     print(f"{total - len(failures)}/{total} checks pass")
     for f in failures:
         print("FAIL", f)

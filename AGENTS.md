@@ -26,6 +26,9 @@ This is a university project (Esade, Data Sciences for Intrapreneurs).
    - Protected by a coordinator PIN (`COORDINATOR_PIN`). A handled red alert sets the message status to `closed`.
    - "Run matcher" replaces each need's old proposed matches; approved and rejected ones stay and are not proposed again.
    - Map pins are spread by about 100 m for display only, so pins in the same town do not stack.
+   - Map lines join a need to its offer: dashed = proposed, solid = approved or confirmed, green = done. Clicking a line shows "need -> offer, distance, status".
+   - After "Run matcher", a summary box shows how many needs were checked, how many got options, and why the others did not (the AI found nothing that fits, no offer within 10 km, only unverified volunteers nearby, waiting for a location, red). Code only, no extra LLM call.
+   - Active matches tab: one card per approved or confirmed match (both sides, distance, masked contacts, next step) with Confirm (pickup time HH:MM), Done and Mark failed (reason and optional note), plus its event history. Counters: Approved, Confirmed, Done, Failed. Done and failed matches are listed under "Finished".
 2. **Public message form** (`pages/send_message.py`), public link `/send_message`
    - Mobile friendly: message text box, optional name, optional phone, Send button
    - After Send, the reply is shown on screen: normally "Thanks, a coordinator will review it"; for red messages the 112 reply (see Rules)
@@ -104,7 +107,7 @@ Allowed values:
 
 Set by our code, not the model:
 - `message_id` (added after extraction)
-- `duplicate_suspect` and `surplus` flags (need the database to decide)
+- `duplicate_suspect`, `surplus` and `offer_not_real` flags (need the database or a coordinator to decide)
 
 Location belongs to the message: every item in a message gets the same lat/lon. The same goes for `available_from` and `available_until`.
 
@@ -122,13 +125,18 @@ Validate every output against this schema. If invalid after one retry, set the m
 | --- | --- |
 | messages | id, sender_name, sender_phone, timestamp, text, language, location_text, lat, lon, urgency, urgency_reason, flags, follow_up_question, confidence, status |
 | items | id, message_id, type, category, what, quantity, unit, conditions, can_deliver, available_from, available_until, capacity_total, capacity_used, needs_verification, verified, status |
-| matches | id, need_item_id, offer_item_id, quantity, reason, status, created_at, approved_at |
+| matches | id, need_item_id, offer_item_id, quantity, reason, status, created_at, approved_at, pickup_time |
+| match_events | id, match_id, from_status, to_status, reason, note, timestamp (audit trail, demo time) |
 | llm_calls | id, message_id, step (extract, match, judge), model, input_tokens, output_tokens, timestamp |
 
 Status values:
 - `messages.status`: new, needs_review, needs_follow_up, active, matched, closed, declined
 - `items.status`: active, partly_covered, covered, full, expired, declined
-- `matches.status`: proposed, approved, rejected
+- `matches.status`: proposed, approved, rejected, confirmed, done, failed
+  - proposed -> approved or rejected (coordinator). approved -> confirmed (pickup time agreed) -> done. approved or confirmed -> failed.
+  - Approved, confirmed and done matches count towards a need's covered amount.
+  - Failed gives the matched quantity back to the offer and reopens the need. Reasons: `no_show`, `offer_not_real` (the offer is also declined and its message gets the code flag `offer_not_real`), `need_already_solved` (the need is marked covered instead of reopened), `other`.
+  - Every change is logged in `match_events`. Matches with any status other than proposed are never proposed again for the same pair.
 
 ## Quantities and the needs board
 

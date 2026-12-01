@@ -10,7 +10,7 @@ import hmac
 import html
 import json
 import re
-from datetime import datetime
+from datetime import datetime, time
 
 import folium
 import streamlit as st
@@ -52,6 +52,7 @@ STATUS_WORDS = {
     "declined": "Dismissed", "closed": "Handled", "matched": "Matched",
     "partly_covered": "Partly covered", "covered": "Covered", "full": "Full", "expired": "Expired",
     "proposed": "Proposed", "approved": "Approved", "rejected": "Rejected",
+    "confirmed": "Confirmed", "done": "Done", "failed": "Failed",
 }
 
 CSS = f"""
@@ -233,13 +234,35 @@ def pin_html(colour: str, border: str, glyph: str, text: str, round_marker: bool
             f'font-size:12px;font-weight:700">{glyph}</span>{html.escape(text)}</div>')
 
 
-def build_map(items: list[dict], alerts: list[dict], focus: tuple[float, float] | None) -> folium.Map:
+LINE_STYLE = {  # dashed = proposed, solid = approved or confirmed, green = done
+    "proposed": (BLUE, "6 8", 2), "approved": (BLUE, None, 4), "confirmed": (BLUE, None, 4), "done": (GREEN, None, 4),
+}
+
+
+def draw_lines(fmap: folium.Map, lines: list[dict]) -> None:
+    """A line from each need to its offer. Clicking it shows "need -> offer, distance, status"."""
+    for m in lines:
+        if None in (m["need_lat"], m["need_lon"], m["offer_lat"], m["offer_lon"]):
+            continue
+        colour, dash, weight = LINE_STYLE[m["status"]]
+        nlat, nlon = jitter(f"item{m['need_item_id']}")
+        olat, olon = jitter(f"item{m['offer_item_id']}")
+        km = distance_km((m["need_lat"], m["need_lon"]), (m["offer_lat"], m["offer_lon"]))
+        text = (f"Match: {m['need_message']} {item_name(m['need_what'])} -> {m['offer_message']} "
+                f"{item_name(m['offer_what'])}, {km:.1f} km, {status_word(m['status'])}")
+        folium.PolyLine([[m["need_lat"] + nlat, m["need_lon"] + nlon], [m["offer_lat"] + olat, m["offer_lon"] + olon]],
+                        color=colour, weight=weight, dash_array=dash, opacity=0.85, tooltip=text).add_to(fmap)
+
+
+def build_map(items: list[dict], alerts: list[dict], focus: tuple[float, float] | None,
+              lines: list[dict] | None = None) -> folium.Map:
     # scrollWheelZoom off: scrolling the dashboard over the map must not zoom it (use the +/- buttons)
     fmap = folium.Map(location=list(focus) if focus else MAP_CENTRE, zoom_start=15 if focus else MAP_ZOOM,
                       tiles="OpenStreetMap", scrollWheelZoom=False)
     # Muted base map like the design (CartoDB Positron now needs an API key, so OSM tiles are softened instead).
     fmap.get_root().header.add_child(folium.Element(
         "<style>.leaflet-tile-pane{filter:grayscale(0.85) brightness(1.06) contrast(0.9);}</style>"))
+    draw_lines(fmap, lines or [])  # under the pins
     red_ids = {a["id"] for a in alerts}
     for it in sorted(items, key=lambda i: i["id"]):
         if it["message_id"] in red_ids:
@@ -364,10 +387,10 @@ def approve_reject(conn, m: dict, key: str) -> None:
             qty = store.approve_match(conn, m["id"])
             st.session_state["queue_notice"] = (
                 "ok", f"Approved {m['need_message']} with {m['offer_message']}: {qty:g} {m['need_unit'] or 'units'} "
-                      f"matched. Contacts are in the Approved matches tab.")
+                      f"matched. Follow it up in the Active matches tab.")
         except ValueError as err:
             st.session_state["queue_notice"] = ("warn", f"Could not approve: {err}. Find matches again.")
-        st.rerun(scope="fragment")
+        st.rerun()  # full rerun: the Active matches tab below the live panel must update too
     if reject.button("Reject", key=f"reject_{key}_{m['id']}", icon=":material/close:", use_container_width=True):
         store.reject_match(conn, m["id"])
         st.rerun(scope="fragment")
@@ -613,6 +636,7 @@ def live_panel() -> None:
         alerts = store.red_alerts(conn)
         for alert in alerts:
             red_alert(conn, alert, len(alerts))
+        run_summary_box()  # under the red alerts, which always come first
         needs_board(store.needs_board(conn))
 
         left, right = st.columns([2, 1], gap="large")
@@ -622,16 +646,24 @@ def live_panel() -> None:
             legend.markdown(" ".join([badge("red", "warning", "Red need"), badge("orange", "error", "Orange need"),
                                       badge("green", "schedule", "Green need"), badge("blue", "add_box", "Offer")]))
             focus = st.session_state.get("map_focus")
-            clicked = st_folium(build_map(store.map_items(conn), alerts, focus), key="map", height=560,
+            clicked = st_folium(build_map(store.map_items(conn), alerts, focus, store.match_lines(conn)),
+                                key="map", height=560,
                                 use_container_width=True, returned_objects=["last_object_clicked_tooltip"])
             st.caption("Click a pin to open the message. Needs are round, offers are square, and every pin has a text "
-                       "label. Pins in the same town are spread slightly so they don't stack.")
+                       "label. Pins in the same town are spread slightly so they don't stack. Lines join a need to "
+                       "its offer: dashed = proposed, solid = approved or confirmed, green = done. Click a line for "
+                       "details.")
+            if st.session_state.get("line_info"):  # the last clicked line (a popup would vanish on the rerun)
+                st.info(md(st.session_state["line_info"]), icon=":material/timeline:")
             if focus and st.button("Reset map view", type="tertiary", icon=":material/zoom_out_map:"):
                 st.session_state.pop("map_focus", None)
                 st.rerun(scope="fragment")
         tooltip = (clicked or {}).get("last_object_clicked_tooltip")
         if tooltip and tooltip != st.session_state.get("last_click"):  # a new click, not the remembered one
             st.session_state["last_click"] = tooltip
+            if tooltip.startswith("Match:"):  # a line: show its details under the map
+                st.session_state["line_info"] = tooltip
+                st.rerun(scope="fragment")
             open_message(tooltip.split()[0])
         with right:
             if st.session_state.get("open_message"):
@@ -722,33 +754,151 @@ def all_messages_tab(conn, messages: list[dict]) -> None:
         st.rerun()
 
 
-def approved_tab(approved: list[dict]) -> None:
-    if not approved:
-        st.caption("No approved matches yet.")
-    for m in approved:
-        with st.container(border=True, key=f"card_approved_{m['id']}"):
-            st.markdown(f"{badge('green', 'check_circle', 'Approved')} **{m['need_message']}** "
-                        f"{md(label(m['need_what'], m['quantity'], m['need_unit']))} ← **{m['offer_message']}** "
-                        f"{md(item_name(m['offer_what']))}")
-            st.caption(f"Need: {m['need_name'] or '-'}, {phone(m['need_phone'])} | "
-                       f"Offer: {m['offer_name'] or '-'}, {phone(m['offer_phone'])}")
+def next_step(m: dict) -> str:
+    if m["status"] == "confirmed":
+        return f"Pickup at {m['pickup_time']}. Mark done once it has happened."
+    return "Call both sides and agree a pickup time."
+
+
+def history_text(conn, match_id: int) -> str:
+    lines = []
+    for e in store.match_history(conn, match_id):
+        reason = f", {store.FAIL_REASONS.get(e['reason'], e['reason'])}" if e["reason"] else ""
+        note = f" ({e['note']})" if e["note"] else ""
+        lines.append(f"{hhmm(e['timestamp'])} {status_word(e['from_status'])} -> {status_word(e['to_status'])}"
+                     f"{reason}{note}")
+    return "  \n".join(md(line) for line in lines) or "No events yet."
+
+
+def side(label_text: str, name: str | None, what: str, quantity, unit, where: str | None, number: str | None) -> None:
+    st.markdown(f"<span class='puente-label'>{label_text}</span>", unsafe_allow_html=True)
+    st.markdown(f"**{md(name or 'No name given')}**  \n{md(label(what, quantity, unit))}  \n"
+                f":gray[{md(where or 'No location')}]  \n:material/call: {md(phone(number))}")
+
+
+def run_action(action) -> None:
+    """Run a follow-up action; show the error instead of crashing (e.g. the match changed meanwhile)."""
+    try:
+        action()
+    except ValueError as err:
+        st.error(str(err))
+        return
+    st.rerun()
+
+
+def active_card(conn, m: dict) -> None:
+    km = distance_km((m["need_lat"], m["need_lon"]), (m["offer_lat"], m["offer_lon"]))
+    status_badge = (badge("green", "event_available", "Confirmed") if m["status"] == "confirmed"
+                    else badge("blue", "check_circle", "Approved"))
+    with st.container(border=True, key=f"card_active_{m['id']}"):
+        st.markdown(f"{status_badge} {badge('gray', 'near_me', f'{km:.1f} km')} "
+                    f":gray[Match {m['id']} | approved {hhmm(m['approved_at'])}]")
+        need_col, offer_col = st.columns(2)
+        with need_col:
+            side("NEED", m["need_name"], m["need_what"], m["quantity"], m["need_unit"], m["need_location"], m["need_phone"])
+        with offer_col:
+            side("OFFER", m["offer_name"], m["offer_what"], m["quantity"], m["offer_unit"], m["offer_location"],
+                 m["offer_phone"])
+        st.info(next_step(m), icon=":material/directions_run:")
+        actions = st.columns([1.2, 1, 1], vertical_alignment="bottom")
+        if m["status"] == "approved":
+            pickup = actions[0].time_input("Pickup time", value=time(12, 0), step=900, key=f"pickup_{m['id']}")
+            if actions[1].button("Confirm", key=f"confirm_{m['id']}", type="primary", icon=":material/event_available:",
+                                 use_container_width=True):
+                run_action(lambda: store.confirm_match(conn, m["id"], pickup.strftime("%H:%M")))
+        if actions[2].button("Done", key=f"done_{m['id']}", icon=":material/task_alt:", use_container_width=True,
+                             type="primary" if m["status"] == "confirmed" else "secondary"):
+            run_action(lambda: store.complete_match(conn, m["id"]))
+        with st.expander("Mark failed", icon=":material/report:"):
+            reasons = list(store.FAIL_REASONS)
+            reason = st.selectbox("Reason", reasons, format_func=store.FAIL_REASONS.get, key=f"fail_reason_{m['id']}")
+            note = st.text_input("Note (optional)", key=f"fail_note_{m['id']}", max_chars=200)
+            if st.button("Mark failed", key=f"fail_{m['id']}", icon=":material/report:"):
+                run_action(lambda: store.fail_match(conn, m["id"], reason, note.strip() or None))
+        with st.expander("History", icon=":material/history:"):
+            st.markdown(history_text(conn, m["id"]))
+
+
+def finished_card(conn, m: dict) -> None:
+    events = store.match_history(conn, m["id"])
+    last = events[-1] if events else {}
+    if m["status"] == "done":
+        status_badge = badge("green", "task_alt", "Done")
+    else:
+        status_badge = badge("red", "report", f"Failed: {store.FAIL_REASONS.get(last.get('reason'), 'other')}")
+    with st.container(border=True, key=f"card_finished_{m['id']}"):
+        st.markdown(f"{status_badge} **{m['need_message']}** {md(label(m['need_what'], m['quantity'], m['need_unit']))} "
+                    f"with **{m['offer_message']}** {md(item_name(m['offer_what']))}")
+        st.caption(history_text(conn, m["id"]).replace("  \n", " | "))
+
+
+def active_tab(conn, active: list[dict]) -> None:
+    counts = store.match_counts(conn)
+    cols = st.columns(4)
+    for col, key, icon in zip(cols, ("approved", "confirmed", "done", "failed"),
+                              ("check_circle", "event_available", "task_alt", "report")):
+        col.metric(f":material/{icon}: {status_word(key)}", counts[key])
+    st.caption("Approved matches being carried out. Contacts are shared only after approval (masked until you "
+               "turn on Show contacts).")
+    if not active:
+        st.info("No active matches. Approve a match in the queue to follow it up here.", icon=":material/link_off:")
+    for m in active:
+        active_card(conn, m)
+    finished = store.finished_matches(conn)
+    if finished:
+        with st.expander(f"Finished ({len(finished)})", icon=":material/inventory:"):
+            for m in finished:
+                finished_card(conn, m)
 
 
 def tabs() -> None:
     conn = store.connect()
     try:
         waiting, unverified = store.review_messages(conn), store.unverified_volunteers(conn)
-        messages, approved = store.all_messages(conn), store.approved_matches(conn)
-        review, everything, done = st.tabs([f"Review list ({len(waiting) + len(unverified)})",
-                                            f"All messages ({len(messages)})", f"Approved matches ({len(approved)})"])
+        messages, active = store.all_messages(conn), store.active_matches(conn)
+        labels = [f"Review list ({len(waiting) + len(unverified)})", f"All messages ({len(messages)})",
+                  f"Active matches ({len(active)})"]
+        # The counts change the labels, which would reset the tabs to the first one after every click.
+        # Remember the open tab by name (without the count) and reopen it.
+        current = st.session_state.get("main_tabs")
+        if current and current not in labels:
+            st.session_state["main_tabs"] = next(
+                (lab for lab in labels if lab.split(" (")[0] == current.split(" (")[0]), labels[0])
+        review, everything, done = st.tabs(labels, key="main_tabs", on_change="rerun")
         with review:
             review_tab(conn, waiting, unverified)
         with everything:
             all_messages_tab(conn, messages)
         with done:
-            approved_tab(approved)
+            active_tab(conn, active)
     finally:
         conn.close()
+
+
+RUN_REASONS = [
+    ("none_fit", "the AI found no offer that fits"),
+    ("no_offer_in_range", "no offer within 10 km"),
+    ("needs_verification", "only unverified volunteers nearby: verify them first"),
+    ("waiting_for_location", "waiting for a location (not checked)"),
+    ("red", "red alerts, never matched (not checked)"),
+]
+
+
+def run_summary_box() -> None:
+    """After "Run matcher": how many needs were checked, how many got options, and why the others didn't."""
+    summary = st.session_state.get("run_summary")
+    if not summary:
+        return
+    with st.container(border=True, key="card_runsummary"):
+        head, close = st.columns([6, 1], vertical_alignment="center")
+        head.markdown(f":material/fact_check: **Matcher run:** {summary['checked']} messages with open needs checked, "
+                      f"**{len(summary['with_options'])}** got options.")
+        if close.button("Close", key="close_run_summary", type="tertiary", icon=":material/close:"):
+            st.session_state.pop("run_summary", None)
+            st.rerun()
+        for key, text in RUN_REASONS:
+            if summary[key]:
+                st.markdown(f"- **{len(summary[key])}** {text}: {', '.join(summary[key])}")
 
 
 # --- Page ---
@@ -771,6 +921,7 @@ if run_col.button("Run matcher", icon=":material/link:", type="primary", use_con
     try:
         with st.spinner("Proposing matches for all open needs…"):
             summary = matcher.run_for_open_needs(conn)
+        st.session_state["run_summary"] = summary["summary"]
         st.toast(f"{summary['proposals']} proposals for {summary['needs']} open needs "
                  f"({summary['llm_calls']} model calls).")
     finally:

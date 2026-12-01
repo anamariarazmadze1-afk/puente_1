@@ -284,8 +284,41 @@ def run_for_open_needs(conn) -> dict[str, int]:
         results = list(pool.map(lambda job: rank(*job), jobs))
     for (need, _), result in zip(jobs, results):
         store.save_proposals(conn, need["id"], result["proposals"])
+    summary = explain_run(conn, [(need, cands, res) for (need, cands), res in zip(jobs, results)], offers)
     return {"needs": len(needs), "llm_calls": sum(bool(c) for _, c in jobs),
-            "proposals": sum(len(r["proposals"]) for r in results)}
+            "proposals": sum(len(r["proposals"]) for r in results), "summary": summary}
+
+
+def why_no_candidates(need: dict, offers: list[dict]) -> str:
+    """For a need with no candidates: "needs_verification" if only unverified volunteers are in range,
+    else "no_offer_in_range". Code only, no LLM."""
+    unverified = [{**o, "verified": 1} for o in offers if o["needs_verification"] and not o["verified"]]
+    return "needs_verification" if unverified and candidate_offers(need, unverified) else "no_offer_in_range"
+
+
+def explain_run(conn, runs: list[tuple[dict, list[dict], dict]], offers: list[dict]) -> dict:
+    """Why each need did or did not get options in a "Run matcher" run. Code only, no LLM.
+
+    Returns {"checked": n, "with_options": [...], "none_fit": [...], "no_offer_in_range": [...],
+    "needs_verification": [...], "waiting_for_location": [...], "red": [...]} (lists of message ids).
+    """
+    out = {k: [] for k in ("with_options", "none_fit", "no_offer_in_range", "needs_verification",
+                           "waiting_for_location", "red")}
+    for need, candidates, result in runs:
+        if result["proposals"]:
+            key = "with_options"
+        elif candidates:
+            key = "none_fit"  # the matcher looked and said nothing fits (or failed)
+        else:
+            key = why_no_candidates(need, offers)
+        out[key].append(need["message_id"])
+    for row in store.unmatchable_needs(conn):
+        out["red" if row["urgency"] == "red" else "waiting_for_location"].append(row["message_id"])
+    out["none_fit"] = [m for m in out["none_fit"] if m not in out["with_options"]]  # count each message once
+    for key in ("no_offer_in_range", "needs_verification"):
+        out[key] = [m for m in out[key] if m not in out["with_options"] + out["none_fit"]]
+    checked = {need["message_id"] for need, _, _ in runs}
+    return {"checked": len(checked), **{k: sorted(set(v)) for k, v in out.items()}}
 
 
 def propose_matches(need: dict, candidate_offers: list[dict]) -> list[dict]:

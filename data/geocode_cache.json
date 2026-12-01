@@ -154,6 +154,12 @@
   "lat": 39.4247119,
   "lon": -0.3834581
  },
+ "Turianova, Valencia, Spain": {
+  "display_name": "Turianova, Quatre Carreres, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46026, España",
+  "lat": 39.4397986,
+  "lon": -0.3775459,
+  "municipality": "València"
+ },
  "Utiel, Spain": {
   "display_name": "Utiel, La Plana de Utiel-Requena, València / Valencia, Comunitat Valenciana, España",
   "lat": 39.5680797,
@@ -198,6 +204,12 @@
   "display_name": "Carrer de Sueca, Russafa, l'Eixample, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46006, España",
   "lat": 39.4631238,
   "lon": -0.3762649
+ },
+ "calle colon, Valencia, Spain": {
+  "display_name": "Carrer Colon, Almàssera, l'Horta Nord, València / Valencia, Comunitat Valenciana, 46132, España",
+  "lat": 39.5114704,
+  "lon": -0.3550707,
+  "municipality": "Almàssera"
  },
  "cerca del polideportivo, Sedaví, Spain": null,
  "escala, Picanya, prop de la plaça, Spain": null,

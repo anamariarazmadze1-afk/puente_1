@@ -17,7 +17,7 @@ SIMILAR_TEXT = 0.75  # SequenceMatcher ratio that counts as "very similar text"
 _ITEM_WITH_MESSAGE = """
     SELECT i.*, m.lat, m.lon, m.location_text, m.urgency, m.status AS message_status,
            COALESCE((SELECT SUM(x.quantity) FROM matches x
-                     WHERE x.need_item_id = i.id AND x.status = 'approved'), 0) AS covered
+                     WHERE x.need_item_id = i.id AND x.status IN ('approved', 'confirmed', 'done')), 0) AS covered
     FROM items i JOIN messages m ON m.id = i.message_id
 """
 
@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS matches (
     id INTEGER PRIMARY KEY AUTOINCREMENT, need_item_id INTEGER, offer_item_id INTEGER,
     quantity REAL, reason TEXT, status TEXT, created_at TEXT, approved_at TEXT
 );
+CREATE TABLE IF NOT EXISTS match_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, match_id INTEGER, from_status TEXT, to_status TEXT,
+    reason TEXT, note TEXT, timestamp TEXT
+);
 CREATE TABLE IF NOT EXISTS llm_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT, step TEXT, model TEXT,
     input_tokens INTEGER, output_tokens INTEGER, timestamp TEXT
@@ -54,6 +58,9 @@ def connect(db_path: Path = DB_PATH) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(_SCHEMA)
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(matches)")}
+    if "pickup_time" not in columns:  # databases created before v1.3
+        conn.execute("ALTER TABLE matches ADD COLUMN pickup_time TEXT")
     return conn
 
 
@@ -114,7 +121,7 @@ def needs_board(conn: sqlite3.Connection) -> dict[str, dict]:
         """
         SELECT i.what, i.type, i.capacity_total, i.capacity_used, m.urgency,
                COALESCE((SELECT SUM(x.quantity) FROM matches x
-                         WHERE x.need_item_id = i.id AND x.status = 'approved'), 0) AS covered
+                         WHERE x.need_item_id = i.id AND x.status IN ('approved', 'confirmed', 'done')), 0) AS covered
         FROM items i JOIN messages m ON m.id = i.message_id
         WHERE i.status IN ('active', 'partly_covered')
           AND m.status NOT IN ('declined', 'needs_review')
@@ -151,6 +158,19 @@ def open_needs(conn: sqlite3.Connection) -> list[dict]:
         WHERE i.type = 'need' AND i.status IN ('active', 'partly_covered')
           AND m.urgency != 'red' AND m.status NOT IN ('declined', 'needs_review')
           AND m.lat IS NOT NULL
+        ORDER BY i.message_id, i.id"""
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def unmatchable_needs(conn: sqlite3.Connection) -> list[dict]:
+    """Open needs the matcher skips: from red messages (handled by the alert, rule 2) or without a
+    location (waiting for info, rule 9). Closed, declined and review messages are left out."""
+    rows = conn.execute(
+        _ITEM_WITH_MESSAGE + """
+        WHERE i.type = 'need' AND i.status IN ('active', 'partly_covered')
+          AND m.status NOT IN ('declined', 'needs_review', 'closed')
+          AND (m.urgency = 'red' OR m.lat IS NULL)
         ORDER BY i.message_id, i.id"""
     ).fetchall()
     return [dict(r) for r in rows]
@@ -215,6 +235,7 @@ def approve_match(conn: sqlite3.Connection, match_id: int) -> float:
     with conn:
         conn.execute("UPDATE matches SET status = 'approved', quantity = ?, approved_at = ? WHERE id = ?",
                      (quantity, DEMO_NOW.isoformat(timespec="minutes"), match_id))
+        _log_event(conn, match_id, "proposed", "approved", note=f"{quantity:g} matched")
         conn.execute("UPDATE items SET capacity_used = ?, status = ? WHERE id = ?",
                      (used, "full" if used >= offer["capacity_total"] else "active", offer["id"]))
         conn.execute("UPDATE items SET status = ? WHERE id = ?",
@@ -230,7 +251,124 @@ def approve_match(conn: sqlite3.Connection, match_id: int) -> float:
 def reject_match(conn: sqlite3.Connection, match_id: int) -> None:
     """Mark a proposed match as rejected. Capacities do not change."""
     with conn:
-        conn.execute("UPDATE matches SET status = 'rejected' WHERE id = ? AND status = 'proposed'", (match_id,))
+        if conn.execute("UPDATE matches SET status = 'rejected' WHERE id = ? AND status = 'proposed'",
+                        (match_id,)).rowcount:
+            _log_event(conn, match_id, "proposed", "rejected")
+
+
+# --- Follow-up after approval (v1.3): confirmed, done, failed, with an audit trail ---
+
+FAIL_REASONS = {"no_show": "No-show", "offer_not_real": "Offer not real",
+                "need_already_solved": "Need already solved", "other": "Other"}
+
+
+def _log_event(conn: sqlite3.Connection, match_id: int, from_status: str, to_status: str,
+               reason: str | None = None, note: str | None = None) -> None:
+    """One row in match_events (call inside the caller's transaction). Time is DEMO_NOW."""
+    conn.execute("INSERT INTO match_events (match_id, from_status, to_status, reason, note, timestamp)"
+                 " VALUES (?, ?, ?, ?, ?, ?)",
+                 (match_id, from_status, to_status, reason, note, DEMO_NOW.isoformat(timespec="minutes")))
+
+
+def _match_in(conn: sqlite3.Connection, match_id: int, allowed: tuple[str, ...]) -> sqlite3.Row:
+    match = conn.execute("SELECT * FROM matches WHERE id = ?", (match_id,)).fetchone()
+    if match is None or match["status"] not in allowed:
+        status = match["status"] if match else "missing"
+        raise ValueError(f"match {match_id} is {status}; allowed from: {', '.join(allowed)}")
+    return match
+
+
+def _refresh_message(conn: sqlite3.Connection, message_id: str) -> None:
+    """A message is matched when all its needs are covered, and open again when one reopens."""
+    still_open = conn.execute(
+        "SELECT COUNT(*) FROM items WHERE message_id = ? AND type = 'need' AND status != 'covered'",
+        (message_id,)).fetchone()[0]
+    current = conn.execute("SELECT status FROM messages WHERE id = ?", (message_id,)).fetchone()["status"]
+    if still_open == 0:
+        conn.execute("UPDATE messages SET status = 'matched' WHERE id = ?", (message_id,))
+    elif current == "matched":
+        conn.execute("UPDATE messages SET status = 'active' WHERE id = ?", (message_id,))
+
+
+def _refresh_need(conn: sqlite3.Connection, need_item_id: int) -> None:
+    """Recompute a need's status from the matches that still hold, then its message's status."""
+    need = conn.execute(_ITEM_WITH_MESSAGE + " WHERE i.id = ?", (need_item_id,)).fetchone()
+    if need["covered"] >= need["capacity_total"]:
+        status = "covered"
+    else:
+        status = "partly_covered" if need["covered"] > 0 else "active"
+    conn.execute("UPDATE items SET status = ? WHERE id = ?", (status, need_item_id))
+    _refresh_message(conn, need["message_id"])
+
+
+def confirm_match(conn: sqlite3.Connection, match_id: int, pickup_time: str) -> None:
+    """approved -> confirmed, with an agreed pickup time (HH:MM)."""
+    try:
+        datetime.strptime(pickup_time or "", "%H:%M")
+    except ValueError:
+        raise ValueError("pickup time must be HH:MM, e.g. 12:00") from None
+    _match_in(conn, match_id, ("approved",))
+    with conn:
+        conn.execute("UPDATE matches SET status = 'confirmed', pickup_time = ? WHERE id = ?", (pickup_time, match_id))
+        _log_event(conn, match_id, "approved", "confirmed", note=f"Pickup at {pickup_time}")
+
+
+def complete_match(conn: sqlite3.Connection, match_id: int, note: str | None = None) -> None:
+    """approved or confirmed -> done. Capacities stay as they are."""
+    match = _match_in(conn, match_id, ("approved", "confirmed"))
+    with conn:
+        conn.execute("UPDATE matches SET status = 'done' WHERE id = ?", (match_id,))
+        _log_event(conn, match_id, match["status"], "done", note=note)
+
+
+def fail_match(conn: sqlite3.Connection, match_id: int, reason: str, note: str | None = None) -> None:
+    """approved or confirmed -> failed.
+
+    Gives the matched quantity back to the offer and reopens the need so it can be matched again.
+    "need_already_solved": the need is marked covered instead of reopened.
+    "offer_not_real": the offer is also declined and its message flagged offer_not_real.
+    """
+    if reason not in FAIL_REASONS:
+        raise ValueError(f"unknown reason {reason!r}; use one of {', '.join(FAIL_REASONS)}")
+    match = _match_in(conn, match_id, ("approved", "confirmed"))
+    offer = conn.execute("SELECT * FROM items WHERE id = ?", (match["offer_item_id"],)).fetchone()
+    used = max((offer["capacity_used"] or 0) - (match["quantity"] or 0), 0)
+    if reason == "offer_not_real":
+        offer_status = "declined"
+    else:
+        offer_status = "active" if offer["status"] in ("active", "full") else offer["status"]
+    with conn:
+        conn.execute("UPDATE matches SET status = 'failed' WHERE id = ?", (match_id,))
+        conn.execute("UPDATE items SET capacity_used = ?, status = ? WHERE id = ?", (used, offer_status, offer["id"]))
+        if reason == "need_already_solved":
+            conn.execute("UPDATE items SET status = 'covered' WHERE id = ?", (match["need_item_id"],))
+            need_message = conn.execute("SELECT message_id FROM items WHERE id = ?",
+                                        (match["need_item_id"],)).fetchone()[0]
+            _refresh_message(conn, need_message)
+        else:
+            _refresh_need(conn, match["need_item_id"])
+        _log_event(conn, match_id, match["status"], "failed", reason=reason, note=note)
+    if reason == "offer_not_real":
+        add_flag(conn, offer["message_id"], "offer_not_real")
+
+
+def match_history(conn: sqlite3.Connection, match_id: int) -> list[dict]:
+    """The audit trail of one match, oldest first."""
+    return [dict(r) for r in conn.execute("SELECT * FROM match_events WHERE match_id = ? ORDER BY id", (match_id,))]
+
+
+def match_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """How many matches are approved, confirmed, done and failed."""
+    counts = dict(conn.execute("SELECT status, COUNT(*) FROM matches GROUP BY status").fetchall())
+    return {s: counts.get(s, 0) for s in ("approved", "confirmed", "done", "failed")}
+
+
+def match_lines(conn: sqlite3.Connection) -> list[dict]:
+    """Need-to-offer pairs for the map: proposed (still possible), approved, confirmed and done."""
+    rows = _match_rows(conn, ("proposed", "approved", "confirmed", "done"), with_contacts=False)
+    return [m for m in rows if m["status"] != "proposed"
+            or (m["offer_left"] > 0 and m["offer_status"] == "active"
+                and m["need_status"] in ("active", "partly_covered"))]
 
 
 # --- Dashboard helpers ---
@@ -300,14 +438,15 @@ def unverified_volunteers(conn: sqlite3.Connection) -> list[dict]:
            WHERE i.type = 'offer' AND i.needs_verification = 1 AND i.verified = 0""")]
 
 
-def _match_rows(conn: sqlite3.Connection, status: str, with_contacts: bool) -> list[dict]:
+def _match_rows(conn: sqlite3.Connection, status: str | tuple[str, ...], with_contacts: bool) -> list[dict]:
+    statuses = (status,) if isinstance(status, str) else tuple(status)
     contacts = (", nm.sender_name AS need_name, nm.sender_phone AS need_phone,"
                 " om.sender_name AS offer_name, om.sender_phone AS offer_phone") if with_contacts else ""
     rows = conn.execute(
         f"""SELECT x.*, n.what AS need_what, n.quantity AS need_quantity, n.unit AS need_unit, n.status AS need_status,
                    n.conditions AS need_conditions, n.message_id AS need_message,
                    o.what AS offer_what, o.unit AS offer_unit, o.conditions AS offer_conditions,
-                   o.message_id AS offer_message, o.capacity_total - o.capacity_used AS offer_left,
+                   o.message_id AS offer_message, o.capacity_total - o.capacity_used AS offer_left, o.status AS offer_status,
                    nm.location_text AS need_location, om.location_text AS offer_location,
                    nm.lat AS need_lat, nm.lon AS need_lon, om.lat AS offer_lat, om.lon AS offer_lon,
                    nm.text AS need_text, om.text AS offer_text, nm.urgency AS need_urgency,
@@ -317,7 +456,7 @@ def _match_rows(conn: sqlite3.Connection, status: str, with_contacts: bool) -> l
             FROM matches x
             JOIN items n ON n.id = x.need_item_id JOIN messages nm ON nm.id = n.message_id
             JOIN items o ON o.id = x.offer_item_id JOIN messages om ON om.id = o.message_id
-            WHERE x.status = ? ORDER BY x.id""", (status,)).fetchall()
+            WHERE x.status IN ({",".join("?" * len(statuses))}) ORDER BY x.id""", statuses).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -330,12 +469,23 @@ def pending_matches(conn: sqlite3.Connection) -> list[dict]:
     "Run matcher" replaces them.
     """
     return [m for m in _match_rows(conn, "proposed", with_contacts=False)
-            if m["offer_left"] > 0 and m["need_status"] in ("active", "partly_covered")]
+            if m["offer_left"] > 0 and m["offer_status"] == "active"
+            and m["need_status"] in ("active", "partly_covered")]
 
 
 def approved_matches(conn: sqlite3.Connection) -> list[dict]:
     """Approved matches with both sides' contact details: shared only after approval (rule 8)."""
     return _match_rows(conn, "approved", with_contacts=True)
+
+
+def active_matches(conn: sqlite3.Connection) -> list[dict]:
+    """Approved and confirmed matches (being carried out), with contacts (rule 8: after approval)."""
+    return _match_rows(conn, ("approved", "confirmed"), with_contacts=True)
+
+
+def finished_matches(conn: sqlite3.Connection) -> list[dict]:
+    """Done and failed matches, most recent first."""
+    return list(reversed(_match_rows(conn, ("done", "failed"), with_contacts=True)))
 
 
 def message_detail(conn: sqlite3.Connection, message_id: str) -> dict | None:
@@ -439,7 +589,7 @@ def flag_if_duplicate(conn: sqlite3.Connection, message_id: str) -> str | None:
 def decided_pairs(conn: sqlite3.Connection, need_item_id: int) -> set[int]:
     """Offers already approved or rejected for this need, so re-running the matcher skips them."""
     return {r[0] for r in conn.execute(
-        "SELECT offer_item_id FROM matches WHERE need_item_id = ? AND status IN ('approved', 'rejected')",
+        "SELECT offer_item_id FROM matches WHERE need_item_id = ? AND status IN ('approved', 'rejected', 'confirmed', 'done', 'failed')",
         (need_item_id,))}
 
 
