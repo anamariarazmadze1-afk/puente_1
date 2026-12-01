@@ -1,0 +1,3 @@
+[client]
+# Hide the page links: the public form (/send_message) must not link to the dashboard.
+showSidebarNavigation = false

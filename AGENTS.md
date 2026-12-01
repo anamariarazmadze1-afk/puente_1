@@ -23,9 +23,14 @@ This is a university project (Esade, Data Sciences for Intrapreneurs).
    - Match queue: proposed matches with their reason and Approve / Reject buttons
    - Review list: messages with status `needs_review` or `needs_follow_up`
    - "Load seed messages" button that rebuilds the database from scratch
-2. **Public message form** (`pages/send_message.py`)
+   - Protected by a coordinator PIN (`COORDINATOR_PIN`). A handled red alert sets the message status to `closed`.
+   - "Run matcher" replaces each need's old proposed matches; approved and rejected ones stay and are not proposed again.
+   - Map pins are spread by about 100 m for display only, so pins in the same town do not stack.
+2. **Public message form** (`pages/send_message.py`), public link `/send_message`
    - Mobile friendly: message text box, optional name, optional phone, Send button
    - After Send, the reply is shown on screen: normally "Thanks, a coordinator will review it"; for red messages the 112 reply (see Rules)
+   - Limits: 500 characters per message, 5 messages per browser session. Errors show a clear message, never a crash.
+   - The page links are hidden (`.streamlit/config.toml`), so the public page never links to the dashboard.
 
 ## Architecture
 
@@ -179,7 +184,9 @@ Status values:
 ## Streamlit Cloud notes
 
 - The SQLite database and any runtime writes are wiped when the cloud app restarts. "Load seed messages" must rebuild everything from `data/`.
-- The API key goes in Streamlit secrets as `ANTHROPIC_API_KEY`, never in the repo.
+- The API key goes in Streamlit secrets as `ANTHROPIC_API_KEY`, never in the repo. `COORDINATOR_PIN` goes there too. Locally both are read from `.env` (`puente/settings.py`).
+- SQLite runs in WAL mode with short transactions, so several people can send at once.
+- Geocoding from the public form is quick: cache first, at most 2 lookups, no retry wait. If it fails, the message is saved as `needs_follow_up`.
 
 ## Commands (Windows PowerShell)
 

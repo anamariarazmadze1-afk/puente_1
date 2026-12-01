@@ -42,9 +42,14 @@ CREATE TABLE IF NOT EXISTS llm_calls (
 
 
 def connect(db_path: Path = DB_PATH) -> sqlite3.Connection:
-    """Open the database and make sure all tables exist."""
-    conn = sqlite3.connect(db_path)
+    """Open the database and make sure all tables exist.
+
+    Safe for several users at once: WAL mode lets readers and one writer work together,
+    writers wait up to 10 s for a lock, and each page run uses its own short-lived connection.
+    """
+    conn = sqlite3.connect(db_path, timeout=10, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(_SCHEMA)
     return conn
 
@@ -223,6 +228,113 @@ def reject_match(conn: sqlite3.Connection, match_id: int) -> None:
     """Mark a proposed match as rejected. Capacities do not change."""
     with conn:
         conn.execute("UPDATE matches SET status = 'rejected' WHERE id = ? AND status = 'proposed'", (match_id,))
+
+
+# --- Dashboard helpers ---
+
+def reset_data(conn: sqlite3.Connection) -> None:
+    """Delete all messages, items and matches. The llm_calls cost log is kept."""
+    with conn:
+        conn.execute("DELETE FROM matches")
+        conn.execute("DELETE FROM items")
+        conn.execute("DELETE FROM messages")
+
+
+def counters(conn: sqlite3.Connection) -> dict[str, int]:
+    """Numbers for the top bar: new messages, unhandled red alerts, pending matches."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+    return {
+        "new": one("SELECT COUNT(*) FROM messages WHERE status = 'new'"),
+        "red": one("SELECT COUNT(*) FROM messages WHERE urgency = 'red' AND status != 'closed'"),
+        "pending": len(pending_matches(conn)),  # same list as the queue, so the numbers agree
+    }
+
+
+def red_alerts(conn: sqlite3.Connection) -> list[dict]:
+    """Unhandled red messages, newest first, with the offers from the same message (rule 2)."""
+    rows = [dict(r) for r in conn.execute(
+        "SELECT * FROM messages WHERE urgency = 'red' AND status != 'closed' ORDER BY timestamp DESC")]
+    for row in rows:
+        row["offers"] = alert_offers(conn, row["id"])
+    return rows
+
+
+def mark_handled(conn: sqlite3.Connection, message_id: str) -> None:
+    """A coordinator handled a red alert: the message is closed and leaves the banner."""
+    with conn:
+        conn.execute("UPDATE messages SET status = 'closed' WHERE id = ? AND urgency = 'red'", (message_id,))
+
+
+def mark_verified(conn: sqlite3.Connection, item_id: int) -> None:
+    """A coordinator verified a medical or care volunteer, who can now be matched (rule 5)."""
+    with conn:
+        conn.execute("UPDATE items SET verified = 1 WHERE id = ? AND needs_verification = 1", (item_id,))
+
+
+def map_items(conn: sqlite3.Connection) -> list[dict]:
+    """Located items for the map: open needs and offers with capacity left. No phone numbers."""
+    rows = conn.execute(
+        """SELECT i.id, i.message_id, i.type, i.what, i.quantity, i.unit, i.conditions, i.status,
+                  i.capacity_total, i.capacity_used, i.needs_verification, i.verified,
+                  m.text, m.location_text, m.lat, m.lon, m.urgency, m.flags, m.timestamp
+           FROM items i JOIN messages m ON m.id = i.message_id
+           WHERE m.lat IS NOT NULL AND m.status NOT IN ('declined', 'needs_review', 'closed')
+             AND i.status IN ('active', 'partly_covered')""").fetchall()
+    return [dict(r) for r in rows]
+
+
+def review_messages(conn: sqlite3.Connection) -> list[dict]:
+    """Messages waiting for a coordinator: needs_review and needs_follow_up."""
+    return [dict(r) for r in conn.execute(
+        "SELECT * FROM messages WHERE status IN ('needs_review', 'needs_follow_up') ORDER BY timestamp DESC")]
+
+
+def unverified_volunteers(conn: sqlite3.Connection) -> list[dict]:
+    """Offers that need verification and are not verified yet."""
+    return [dict(r) for r in conn.execute(
+        """SELECT i.*, m.text, m.sender_name, m.location_text FROM items i
+           JOIN messages m ON m.id = i.message_id
+           WHERE i.type = 'offer' AND i.needs_verification = 1 AND i.verified = 0""")]
+
+
+def _match_rows(conn: sqlite3.Connection, status: str, with_contacts: bool) -> list[dict]:
+    contacts = (", nm.sender_name AS need_name, nm.sender_phone AS need_phone,"
+                " om.sender_name AS offer_name, om.sender_phone AS offer_phone") if with_contacts else ""
+    rows = conn.execute(
+        f"""SELECT x.*, n.what AS need_what, n.quantity AS need_quantity, n.unit AS need_unit, n.status AS need_status,
+                   n.conditions AS need_conditions, n.message_id AS need_message,
+                   o.what AS offer_what, o.unit AS offer_unit, o.conditions AS offer_conditions,
+                   o.message_id AS offer_message, o.capacity_total - o.capacity_used AS offer_left,
+                   nm.location_text AS need_location, om.location_text AS offer_location,
+                   nm.lat AS need_lat, nm.lon AS need_lon, om.lat AS offer_lat, om.lon AS offer_lon
+                   {contacts}
+            FROM matches x
+            JOIN items n ON n.id = x.need_item_id JOIN messages nm ON nm.id = n.message_id
+            JOIN items o ON o.id = x.offer_item_id JOIN messages om ON om.id = o.message_id
+            WHERE x.status = ? ORDER BY x.id""", (status,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def pending_matches(conn: sqlite3.Connection) -> list[dict]:
+    """Proposed matches that can still be approved, for the queue. No names or phone numbers (rule 8).
+
+    Proposals whose offer is now full or whose need is now covered are hidden; the next
+    "Run matcher" replaces them.
+    """
+    return [m for m in _match_rows(conn, "proposed", with_contacts=False)
+            if m["offer_left"] > 0 and m["need_status"] in ("active", "partly_covered")]
+
+
+def approved_matches(conn: sqlite3.Connection) -> list[dict]:
+    """Approved matches with both sides' contact details: shared only after approval (rule 8)."""
+    return _match_rows(conn, "approved", with_contacts=True)
+
+
+def decided_pairs(conn: sqlite3.Connection, need_item_id: int) -> set[int]:
+    """Offers already approved or rejected for this need, so re-running the matcher skips them."""
+    return {r[0] for r in conn.execute(
+        "SELECT offer_item_id FROM matches WHERE need_item_id = ? AND status IN ('approved', 'rejected')",
+        (need_item_id,))}
 
 
 def log_llm_call(

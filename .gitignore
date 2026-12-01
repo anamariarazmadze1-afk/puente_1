@@ -225,3 +225,6 @@ __marimo__/
 # Puente
 .venv/
 *.db
+
+# Local Claude Code settings
+.claude/

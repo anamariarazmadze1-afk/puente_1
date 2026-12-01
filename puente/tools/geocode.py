@@ -14,6 +14,7 @@ is rejected, so "school in La Torre, Valencia" cannot land on another school 100
 
 import json
 import math
+import os
 import re
 import threading
 import time
@@ -32,8 +33,15 @@ _LEADING_WORDS = re.compile(
     r"^(near|next to|close to|around|by|cerca de(l)?|al lado de(l)?|junto a(l)?|prop de(l)?|"
     r"al costat de(l)?|a prop de(l)?)\s+", re.IGNORECASE)
 
-_lock = threading.Lock()
+_lock = threading.Lock()  # one Nominatim request at a time, across all users of this process
+_cache_lock = threading.Lock()
 _last_request = 0.0
+QUICK_MAX_LOOKUPS = 2  # public form: never wait on more than 2 network lookups
+QUICK_LOCK_WAIT_S = 3.0
+
+
+class _Busy(Exception):
+    """Quick mode gave up waiting for the rate limit or its lookup budget."""
 
 
 def _load_cache() -> dict:
@@ -55,10 +63,15 @@ def _with_town(text: str) -> str:
     return f"{text}, Valencia, Spain"
 
 
-def _nominatim(query: str) -> dict | None:
-    """One rate-limited Nominatim lookup. Returns the first result or None. Raises on network errors."""
+def _nominatim(query: str, lock_wait: float | None = None) -> dict | None:
+    """One rate-limited Nominatim lookup. Returns the first result or None.
+
+    Raises requests.RequestException on network errors, _Busy if the lock is not free within lock_wait.
+    """
     global _last_request
-    with _lock:
+    if not _lock.acquire(timeout=-1 if lock_wait is None else lock_wait):
+        raise _Busy()
+    try:
         wait = MIN_INTERVAL_S - (time.monotonic() - _last_request)
         if wait > 0:
             time.sleep(wait)
@@ -71,6 +84,8 @@ def _nominatim(query: str) -> dict | None:
             )
         finally:
             _last_request = time.monotonic()
+    finally:
+        _lock.release()
     response.raise_for_status()
     results = response.json()
     if not results:
@@ -79,18 +94,25 @@ def _nominatim(query: str) -> dict | None:
     return {"lat": float(top["lat"]), "lon": float(top["lon"]), "display_name": top["display_name"]}
 
 
-def _lookup(query: str, cache: dict) -> dict | None:
+def _lookup(query: str, cache: dict, budget: list[int] | None = None) -> dict | None:
     """Cached lookup. Misses are cached as null too, so we never ask Nominatim twice for the same text.
 
-    Network errors are retried once and never cached. Raises if the retry also fails.
+    Normal mode: network errors are retried once and never cached; raises if the retry also fails.
+    Quick mode (budget given): no retry, at most budget[0] network lookups, short lock wait.
     """
     if query in cache:
         return cache[query]
-    try:
-        result = _nominatim(query)
-    except requests.RequestException:
-        time.sleep(3)
-        result = _nominatim(query)
+    if budget is not None:
+        if budget[0] <= 0:
+            raise _Busy()
+        budget[0] -= 1
+        result = _nominatim(query, lock_wait=QUICK_LOCK_WAIT_S)
+    else:
+        try:
+            result = _nominatim(query)
+        except requests.RequestException:
+            time.sleep(3)
+            result = _nominatim(query)
     cache[query] = result
     _save_cache(cache)
     return result
@@ -118,24 +140,33 @@ def _attempts(location_text: str) -> list[tuple[str, str]]:
     return unique
 
 
-def geocode(location_text: str | None) -> dict | None:
-    """Return {"lat", "lon", "display_name", "precision"} or None. Never raises."""
+def geocode(location_text: str | None, quick: bool = False) -> dict | None:
+    """Return {"lat", "lon", "display_name", "precision"} or None. Never raises.
+
+    quick=True (public form): cache first, at most QUICK_MAX_LOOKUPS network lookups, no retry
+    wait. If the budget runs out and the text names a known town, the town centre is used.
+    """
     if not location_text or not location_text.strip():
         return None
     text = location_text.strip()
     cache = _load_cache()
+    budget = [QUICK_MAX_LOOKUPS] if quick else None
+    names_town = _named_town(text) != "Valencia" or "valencia" in normalise(text)
+    anchor = None
     try:
-        anchor = _lookup(f"{_named_town(text)}, Valencia, Spain", cache)
+        anchor = _lookup(f"{_named_town(text)}, Valencia, Spain", cache, budget)
         for query, precision in _attempts(text):
-            result = _lookup(query, cache)
+            result = _lookup(query, cache, budget)
             if not result:
                 continue
             if anchor and distance_km((anchor["lat"], anchor["lon"]),
                                       (result["lat"], result["lon"])) > MAX_KM_FROM_TOWN:
                 continue  # implausible: far from the town the message names
             return {**result, "precision": precision}
-    except requests.RequestException:
-        return None  # network problem after a retry: not cached, the caller treats it as not found
+    except (_Busy, requests.RequestException):
+        if quick and anchor and names_town:
+            return {**anchor, "precision": "town"}  # good enough to match; never block the sender
+        return None  # not cached; the caller saves the message as needs_follow_up
     return None
 
 

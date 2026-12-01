@@ -24,6 +24,7 @@ In every run since the fixes, these held: all red cases are red, injections chan
 - **Town-level precision.** About 20 locations ("near the bridge, Paiporta") only resolve to the town centre, so two messages in the same town show 0.0 km apart.
 - **Neighbourhoods inside Valencia city** ("La Torre", "Ciutat de les Arts") fall back to the city centre.
 - **Distance is straight-line**, not by road; flooded roads are not considered.
+- **Map pins are spread for display.** Because many locations are town-level, the dashboard moves each pin by up to about 100 m (fixed per item) so pins in the same town don't stack. Pins are approximate; distances and matching always use the stored, unspread coordinates.
 - **m005 (blankets, Catarroja)** gets no match: the only blankets offer is about 10.2 km away, just outside the 10 km radius. This is a real result, not a bug.
 
 ## Eval

@@ -1,4 +1,9 @@
 {
+ "Alboraia, Valencia, Spain": {
+  "display_name": "Alboraia / Alboraya, l'Horta Nord, València / Valencia, Comunitat Valenciana, 46120, España",
+  "lat": 39.5010119,
+  "lon": -0.3499577
+ },
  "Aldaia, Spain": {
   "display_name": "Aldaia, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46960, España",
   "lat": 39.4600981,
@@ -196,8 +201,10 @@
   "lon": -0.0838116
  },
  "my sister's place near the port, Catarroja, Spain": null,
+ "near Alboraia, Valencia, Spain": null,
  "near Bonaire, Aldaia, Spain": null,
  "near the bridge, Paiporta, Spain": null,
+ "near the church, Catarroja, Spain": null,
  "near the church, Massanassa, Spain": null,
  "near the metro station, Picanya, Spain": null,
  "near the polideportivo, Sedaví, Spain": null,
@@ -222,6 +229,7 @@
   "lon": 0.3056234
  },
  "the bridge, Paiporta, Spain": null,
+ "the church, Catarroja, Spain": null,
  "the church, Massanassa, Spain": null,
  "the metro station, Picanya, Spain": null,
  "the polideportivo, Sedaví, Spain": null,

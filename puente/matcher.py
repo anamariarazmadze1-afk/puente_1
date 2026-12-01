@@ -217,6 +217,28 @@ def rank(need: dict, candidates: list[dict]) -> dict:
     return {"status": "failed", "proposals": [], "rejected": [], "summary": f"matcher failed, review manually ({error})"}
 
 
+def run_for_open_needs(conn) -> dict[str, int]:
+    """Propose matches for every open need (the dashboard's "Run matcher" button).
+
+    Re-running never duplicates: each need's old *proposed* matches are replaced by the new ones;
+    approved and rejected matches stay, and those offer/need pairs are not proposed again.
+    Returns {"needs", "llm_calls", "proposals"}.
+    """
+    from concurrent.futures import ThreadPoolExecutor  # local: only the dashboard needs it
+
+    needs, offers = store.open_needs(conn), store.open_offers(conn)
+    jobs = []
+    for need in needs:
+        decided = store.decided_pairs(conn, need["id"])
+        jobs.append((need, candidate_offers(need, [o for o in offers if o["id"] not in decided])))
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        results = list(pool.map(lambda job: rank(*job), jobs))
+    for (need, _), result in zip(jobs, results):
+        store.save_proposals(conn, need["id"], result["proposals"])
+    return {"needs": len(needs), "llm_calls": sum(bool(c) for _, c in jobs),
+            "proposals": sum(len(r["proposals"]) for r in results)}
+
+
 def propose_matches(need: dict, candidate_offers: list[dict]) -> list[dict]:
     """Up to 3 ranked proposals for one need (AGENTS.md contract). Red needs are never passed in."""
     if need.get("urgency") == "red":
