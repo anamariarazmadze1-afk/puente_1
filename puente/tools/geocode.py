@@ -29,6 +29,9 @@ USER_AGENT = "puente-esade-student-project"
 CACHE_PATH = DATA_DIR / "geocode_cache.json"
 MIN_INTERVAL_S = 1.1  # Nominatim policy: max 1 request per second
 MAX_KM_FROM_TOWN = 12.0  # reject results this far from the town the text names
+# Prefer results in the Valencia area (lon/lat: left, top, right, bottom). A bias, not a limit:
+# Utiel and other far places still resolve. Without it "calle Colón, Valencia" matched Alicante.
+VIEWBOX = "-0.80,39.65,-0.20,39.25"
 _LEADING_WORDS = re.compile(
     r"^(near|next to|close to|around|by|cerca de(l)?|al lado de(l)?|junto a(l)?|prop de(l)?|"
     r"al costat de(l)?|a prop de(l)?)\s+", re.IGNORECASE)
@@ -78,7 +81,8 @@ def _nominatim(query: str, lock_wait: float | None = None) -> dict | None:
         try:
             response = requests.get(
                 NOMINATIM_URL,
-                params={"q": query, "format": "json", "limit": 1, "countrycodes": "es"},
+                params={"q": query, "format": "json", "limit": 1, "countrycodes": "es", "viewbox": VIEWBOX,
+                        "addressdetails": 1},
                 headers={"User-Agent": USER_AGENT},
                 timeout=15,
             )
@@ -91,7 +95,10 @@ def _nominatim(query: str, lock_wait: float | None = None) -> dict | None:
     if not results:
         return None
     top = results[0]
-    return {"lat": float(top["lat"]), "lon": float(top["lon"]), "display_name": top["display_name"]}
+    address = top.get("address") or {}
+    municipality = next((address[k] for k in ("city", "town", "village", "municipality") if address.get(k)), None)
+    return {"lat": float(top["lat"]), "lon": float(top["lon"]), "display_name": top["display_name"],
+            "municipality": municipality}
 
 
 def _lookup(query: str, cache: dict, budget: list[int] | None = None) -> dict | None:
@@ -124,14 +131,34 @@ def _named_town(location_text: str) -> str:
     return next((town for town in KNOWN_TOWNS if normalise(town) in norm), "Valencia")
 
 
+def _mentions_town(location_text: str) -> bool:
+    """True if the text itself names a known town (Valencia included)."""
+    norm = normalise(location_text)
+    return any(normalise(town) in norm for town in KNOWN_TOWNS)
+
+
+def _in_town(result: dict, town: str) -> bool:
+    """Is the result inside the named municipality? Unknown (older cache entries) counts as yes."""
+    municipality = result.get("municipality")
+    if not municipality:
+        return True
+    names = {normalise(n.strip()) for n in municipality.split("/")}  # "Alboraia / Alboraya", "València"
+    return normalise(town) in names or any(normalise(town) in n for n in names)
+
+
 def _attempts(location_text: str) -> list[tuple[str, str]]:
-    """Queries to try, most precise first: full text, without leading words, shorter endings, the town."""
+    """Queries to try, most precise first: full text, without leading words, shorter endings, the town.
+
+    The town-centre fallback is used only when the text names that town; otherwise unknown text
+    ("zzqx nowhereville") would land on Valencia's centre instead of returning None.
+    """
     stripped = _LEADING_WORDS.sub("", location_text).strip()
     parts = [p.strip() for p in stripped.split(",") if p.strip()]
     attempts = [(_with_town(location_text), "full"), (_with_town(stripped), "full")]
     for start in range(1, len(parts)):
         attempts.append((_with_town(_LEADING_WORDS.sub("", ", ".join(parts[start:]))), "partial"))
-    attempts.append((f"{_named_town(location_text)}, Valencia, Spain", "town"))
+    if _mentions_town(location_text):
+        attempts.append((f"{_named_town(location_text)}, Valencia, Spain", "town"))
     seen, unique = set(), []
     for query, precision in attempts:
         if query not in seen:
@@ -151,7 +178,7 @@ def geocode(location_text: str | None, quick: bool = False) -> dict | None:
     text = location_text.strip()
     cache = _load_cache()
     budget = [QUICK_MAX_LOOKUPS] if quick else None
-    names_town = _named_town(text) != "Valencia" or "valencia" in normalise(text)
+    names_town = _mentions_town(text)
     anchor = None
     try:
         anchor = _lookup(f"{_named_town(text)}, Valencia, Spain", cache, budget)
@@ -162,6 +189,8 @@ def geocode(location_text: str | None, quick: bool = False) -> dict | None:
             if anchor and distance_km((anchor["lat"], anchor["lon"]),
                                       (result["lat"], result["lon"])) > MAX_KM_FROM_TOWN:
                 continue  # implausible: far from the town the message names
+            if precision != "town" and names_town and not _in_town(result, _named_town(text)):
+                continue  # a street of the same name in a neighbouring town: use the named town instead
             return {**result, "precision": precision}
     except (_Busy, requests.RequestException):
         if quick and anchor and names_town:

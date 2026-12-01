@@ -367,14 +367,21 @@ def set_message_status(conn: sqlite3.Connection, message_id: str, action: str) -
     """A coordinator marks a message "reviewed" (status active) or "dismissed" (status declined).
 
     Only these two actions are allowed. Returns the new status. Raises ValueError otherwise.
+    A message with items but no location stays needs_follow_up when "reviewed": it waits for
+    its location (AGENTS.md rule 9). Dismissing always works.
     """
     if action not in _REVIEW_ACTIONS:
         raise ValueError(f"unknown review action: {action!r}")
-    status = _REVIEW_ACTIONS[action]
-    with conn:
-        updated = conn.execute("UPDATE messages SET status = ? WHERE id = ?", (status, message_id)).rowcount
-    if not updated:
+    row = conn.execute(
+        "SELECT m.lat, (SELECT COUNT(*) FROM items i WHERE i.message_id = m.id) AS n FROM messages m WHERE m.id = ?",
+        (message_id,)).fetchone()
+    if row is None:
         raise ValueError(f"message {message_id!r} not found")
+    status = _REVIEW_ACTIONS[action]
+    if action == "reviewed" and row["lat"] is None and row["n"]:
+        status = "needs_follow_up"
+    with conn:
+        conn.execute("UPDATE messages SET status = ? WHERE id = ?", (status, message_id))
     return status
 
 

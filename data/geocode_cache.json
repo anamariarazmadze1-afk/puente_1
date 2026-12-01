@@ -182,6 +182,12 @@
  "almacén en Aldaia, Spain": null,
  "around Picanya, Spain": null,
  "barrio Orba, Alfafar, Spain": null,
+ "calle Colón, Valencia, Spain": {
+  "display_name": "Carrer de Colom, Vera, Alboraia / Alboraya, l'Horta Nord, València / Valencia, Comunitat Valenciana, 46120, España",
+  "lat": 39.4997534,
+  "lon": -0.34785,
+  "municipality": "Alboraia / Alboraya"
+ },
  "calle Mayor, Paiporta, Spain": null,
  "calle San Vicente, Massanassa, Spain": {
   "display_name": "Carrer de Sant Vicent, Massanassa, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46470, España",
@@ -238,5 +244,6 @@
  "the square, Picanya, Spain": null,
  "the town hall, Benetússer, Spain": null,
  "the town hall, Sedaví, Spain": null,
- "the train station, Massanassa, Spain": null
+ "the train station, Massanassa, Spain": null,
+ "zzqx nowhereville, Valencia, Spain": null
 }

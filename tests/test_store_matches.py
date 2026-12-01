@@ -108,6 +108,10 @@ def main() -> None:
         check("all messages item count", {m["id"]: m["item_count"] for m in listed}["offer_1"], 1)
 
         # 7. Review actions: only "reviewed" and "dismissed".
+        #    Without a location, "reviewed" keeps the message waiting for info (rule 9).
+        check("reviewed without location stays waiting",
+              store.set_message_status(conn, "need_b", "reviewed"), "needs_follow_up")
+        store.set_location(conn, "need_b", 39.42, -0.39)
         check("mark reviewed", store.set_message_status(conn, "need_b", "reviewed"), "active")
         check("status after reviewed", row(conn, "messages", "need_b")["status"], "active")
         check("dismiss", store.set_message_status(conn, "offer_2", "dismissed"), "declined")
@@ -154,9 +158,28 @@ def main() -> None:
         store.mark_verified(conn, o2)
         check("verified nurse is no longer blocked", matcher.offer_options(conn, o2)["blocked"], None)
         check("a need is not an offer", matcher.offer_options(conn, item_id(conn, "d1"))["blocked"], "not_open")
+
+        # 9. "Add location" for a message waiting for info (geocoder replaced by a stub: no network).
+        from puente import seed  # noqa: E402
+        store.save_extraction(conn, message("f1", [item("need", "baby_supplies", 1)]) | {"location_text": None,
+                              "status": "needs_follow_up"}, "need nappies", None, None, "2026-12-04T09:06")
+        real_geocode = seed.geocode
+        seed.geocode = lambda text, quick=False: (
+            {"lat": 39.47, "lon": -0.37, "display_name": "Carrer de Colón, València"} if "Colón" in text else None)
+        try:
+            check("unknown place changes nothing", seed.add_location(conn, "f1", "nowhere at all"), None)
+            check("still waiting after a failed lookup", row(conn, "messages", "f1")["status"], "needs_follow_up")
+            place = seed.add_location(conn, "f1", "calle Colón, Valencia")
+            check("known place returns coordinates", (place or {}).get("lat"), 39.47)
+        finally:
+            seed.geocode = real_geocode
+        stored = row(conn, "messages", "f1")
+        check("location stored", (stored["location_text"], stored["lat"], stored["status"]),
+              ("calle Colón, Valencia", 39.47, "active"))
+        check("need is now matchable", any(n["message_id"] == "f1" for n in store.open_needs(conn)), True)
         conn.close()
 
-    total = 31 + 13
+    total = 31 + 13 + 1 + 5
     print(f"{total - len(failures)}/{total} checks pass")
     for f in failures:
         print("FAIL", f)

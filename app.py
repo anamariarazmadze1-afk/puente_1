@@ -46,6 +46,13 @@ FLAG_BADGES = {
 }
 BOARD_CHIPS = {"Needed": ("primary", "add_circle"), "OK": ("gray", "check"), "Enough": ("gray", "done_all")}
 LANGUAGES = {"es": "Spanish", "ca": "Catalan", "en": "English"}
+# Statuses in plain words for the coordinator (AGENTS.md status values stay unchanged in the data).
+STATUS_WORDS = {
+    "new": "New", "active": "Open", "needs_follow_up": "Waiting for info", "needs_review": "Check manually",
+    "declined": "Dismissed", "closed": "Handled", "matched": "Matched",
+    "partly_covered": "Partly covered", "covered": "Covered", "full": "Full", "expired": "Expired",
+    "proposed": "Proposed", "approved": "Approved", "rejected": "Rejected",
+}
 
 CSS = f"""
 <style>
@@ -145,6 +152,37 @@ def phone(number: str | None) -> str:
         return number
     digits = [c for c in number if c.isdigit()]
     return "••• ••• " + "".join(digits[-3:]) if digits else "•••"
+
+
+def status_word(status: str | None) -> str:
+    return STATUS_WORDS.get(status or "", (status or "").replace("_", " ").capitalize())
+
+
+def waiting_for_location(msg: dict, has_items: bool = True) -> bool:
+    """A message with items but no coordinates stays in Waiting for info until a location is added."""
+    return msg.get("lat") is None and has_items and msg.get("status") not in ("declined", "closed")
+
+
+def location_form(conn, message_id: str, key: str, fragment: bool) -> None:
+    """"Add location" field + Save: geocodes what the coordinator types (cache first) and stores it."""
+    left, right = st.columns([2.4, 1], vertical_alignment="bottom")
+    text = left.text_input("Add location", key=f"loc_{key}_{message_id}",
+                           placeholder="Street and town, e.g. calle Colón, Valencia")
+    if right.button("Save", key=f"loc_save_{key}_{message_id}", icon=":material/add_location:",
+                    use_container_width=True):
+        if not text.strip():
+            st.error("Type a street and town first.")
+            return
+        with st.spinner("Looking up the place…"):
+            place = seed.add_location(conn, message_id, text)
+        if place is None:
+            st.error("Couldn't find that place, try a street and town.")
+            return
+        st.session_state["queue_notice"] = ("ok", f"Location saved for {message_id}: {place['display_name'][:80]}. "
+                                                  "Its needs can be matched now.")
+        if fragment:
+            st.rerun(scope="fragment")
+        st.rerun()
 
 
 def open_message(message_id: str) -> None:
@@ -416,7 +454,8 @@ def need_matching(conn, msg: dict, it: dict, pending: list[dict], counts: dict[i
     """Matching for one need in the detail panel: its own options, or a clear empty state."""
     st.markdown(f"**Need: {md(label(it['what'], it['quantity'], it['unit']))}**")
     if msg["lat"] is None:
-        st.info("Location unknown. Ask the follow-up question before matching.", icon=":material/location_off:")
+        st.info("Location unknown. Add it above (from the follow-up answer), then find matches.",
+                icon=":material/location_off:")
         return
     if it["status"] == "covered":
         st.success("This need is covered by approved matches.", icon=":material/task_alt:")
@@ -506,7 +545,7 @@ def message_detail(conn, message_id: str) -> None:
         st.markdown(f"{urgency_badge(msg['urgency'])} {type_badges} {duplicate_badge(conn, msg['id'])}")
         source = "via public form" if msg["id"].startswith("w") else "seed message"
         st.caption(f"Received {hhmm(msg['timestamp'])} | {LANGUAGES.get(msg['language'] or '', msg['language'] or '?')} | "
-                   f"{source} | status `{msg['status']}`")
+                   f"{source} | {status_word(msg['status'])}")
         st.markdown("<span class='puente-label'>ORIGINAL MESSAGE</span>", unsafe_allow_html=True)
         with st.container(key="quote_detail"):
             st.markdown(f"“{md(msg['text'])}”")
@@ -533,7 +572,10 @@ def message_detail(conn, message_id: str) -> None:
         with st.container(key="contact_detail"):
             st.markdown(f":material/lock: **{md(msg['sender_name'] or 'No name given')}**  \n{md(phone(msg['sender_phone']))}")
         st.caption("Visible only to coordinators. Not shared with volunteers until you approve a match.")
-        if msg["status"] in ("needs_review", "needs_follow_up") and st.button(
+        if waiting_for_location(msg, bool(items)):
+            st.markdown("<span class='puente-label'>WAITING FOR INFO</span>", unsafe_allow_html=True)
+            location_form(conn, msg["id"], key="detail", fragment=True)
+        elif msg["status"] in ("needs_review", "needs_follow_up") and st.button(
                 "Mark reviewed", icon=":material/check:", use_container_width=True, key="detail_reviewed"):
             store.set_message_status(conn, msg["id"], "reviewed")
             st.rerun(scope="fragment")
@@ -602,7 +644,8 @@ def live_panel() -> None:
 
 # --- Tabs: review list, all messages, approved matches ---
 
-def review_card(conn, msg: dict, badges: list[str], note_title: str, note: str, action: tuple | None) -> None:
+def review_card(conn, msg: dict, badges: list[str], note_title: str, note: str, action: tuple | None,
+                ask_location: bool = False) -> None:
     with st.container(border=True, key=f"card_review_{msg['id']}"):
         col_badges, col_text, col_note, col_actions = st.columns([1.3, 2.6, 2.6, 1.7], vertical_alignment="center")
         col_badges.markdown("  \n".join(badges))
@@ -610,6 +653,9 @@ def review_card(conn, msg: dict, badges: list[str], note_title: str, note: str, 
         col_text.caption(f"{hhmm(msg['timestamp'])} | {msg.get('location_text') or 'No location'} | {msg['id']}")
         with col_note, st.container(key=f"followup_{msg['id']}"):
             st.markdown(f":primary[**:material/auto_awesome: {note_title}**]  \n{md(note)}")
+        if ask_location:
+            with col_note:
+                location_form(conn, msg["id"], key="review", fragment=False)
         open_col, act_col = col_actions.columns([1, 1.6])
         if open_col.button("Open", key=f"open_{msg['id']}"):
             open_message(msg["id"])
@@ -630,7 +676,9 @@ def review_tab(conn, waiting: list[dict], unverified: list[dict]) -> None:
         badges = [duplicate_badge(conn, msg["id"]) or badge(*FLAG_BADGES[f]) if f == "duplicate_suspect"
                   else badge(*FLAG_BADGES[f]) for f in flags if f in FLAG_BADGES]
         if msg["status"] == "needs_follow_up":
-            badges.append(badge("gray", "help", "Needs follow-up"))
+            badges.append(badge("gray", "help", status_word("needs_follow_up")))
+        elif msg["status"] == "needs_review":
+            badges.append(badge("gray", "rate_review", status_word("needs_review")))
         if (msg["confidence"] or 0) < 0.5 and not flags:
             badges.append(badge("gray", "speed", "Low confidence"))
         badges.append(urgency_badge(msg["urgency"]))
@@ -643,7 +691,11 @@ def review_tab(conn, waiting: list[dict], unverified: list[dict]) -> None:
             note = msg["follow_up_question"] or "No question suggested. Open the message to check it."
             action = ("Mark reviewed", ":material/check:",
                       lambda m=msg: store.set_message_status(conn, m["id"], "reviewed"))
-        review_card(conn, msg, badges, note_title, note, action)
+        has_items = bool((store.message_detail(conn, msg["id"]) or {}).get("items"))
+        ask_location = not blocked and waiting_for_location(msg, has_items)
+        if ask_location:
+            action = None  # stays in Waiting for info until a location is added
+        review_card(conn, msg, badges, note_title, note, action, ask_location)
     for item in unverified:
         source = store.message_detail(conn, item["message_id"]) or {}
         msg = {"id": item["message_id"], "text": item["text"], "timestamp": source.get("timestamp"),
@@ -658,7 +710,7 @@ def review_tab(conn, waiting: list[dict], unverified: list[dict]) -> None:
 def all_messages_tab(conn, messages: list[dict]) -> None:
     rows = [{"Time": hhmm(m["timestamp"]), "ID": m["id"],
              "Urgency": URGENCY.get(m["urgency"], ("", "", m["urgency"]))[2],
-             "Status": m["status"], "Items": m["item_count"], "Location": m["location_text"] or "-",
+             "Status": status_word(m["status"]), "Items": m["item_count"], "Location": m["location_text"] or "-",
              "Message": m["text"]} for m in messages]
     event = st.dataframe(rows, hide_index=True, use_container_width=True, on_select="rerun",
                          selection_mode="single-row", key="all_messages")

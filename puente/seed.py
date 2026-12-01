@@ -26,6 +26,26 @@ def locate(conn: sqlite3.Connection, extraction: dict, quick: bool = False) -> d
     return place
 
 
+def add_location(conn: sqlite3.Connection, message_id: str, location_text: str) -> dict | None:
+    """A coordinator adds the location a message was missing (the follow-up answer).
+
+    Geocodes the text (cache first, quick mode so the dashboard never hangs). If found, stores the
+    text and coordinates and moves the message from needs_follow_up to active, so its needs can be
+    matched. If not found, nothing changes and None is returned.
+    """
+    text = (location_text or "").strip()
+    if not text:
+        return None
+    place = geocode(text, quick=True)
+    if place is None:
+        return None
+    with conn:
+        conn.execute("UPDATE messages SET location_text = ?, lat = ?, lon = ?, "
+                     "status = CASE WHEN status = 'needs_follow_up' THEN 'active' ELSE status END WHERE id = ?",
+                     (text, place["lat"], place["lon"], message_id))
+    return place
+
+
 def load_run(conn: sqlite3.Connection, run_json: Path) -> int:
     """Replace all messages, items and matches with a saved extractor run, geocoded. Returns the count.
 
