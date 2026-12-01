@@ -228,3 +228,5 @@ __marimo__/
 
 # Local Claude Code settings
 .claude/
+*.db-wal
+*.db-shm
