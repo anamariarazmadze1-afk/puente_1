@@ -1,3 +1,16 @@
 [client]
 # Hide the page links: the public form (/send_message) must not link to the dashboard.
 showSidebarNavigation = false
+# No developer "Deploy" toolbar for the public or the coordinator.
+toolbarMode = "minimal"
+
+[theme]
+# Colours and font from the Figma design (Puente - Crisis help matcher).
+base = "light"
+primaryColor = "#0B6E69"            # accent/default
+backgroundColor = "#F5F6F8"         # bg/page
+secondaryBackgroundColor = "#EEF1F4" # bg/subtle
+textColor = "#16202C"               # text/primary
+borderColor = "#D3D8DF"             # border/default
+font = "sans-serif"                 # Source Sans, Streamlit's default sans font
+baseRadius = "0.5rem"

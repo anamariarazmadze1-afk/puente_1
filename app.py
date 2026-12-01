@@ -1,13 +1,16 @@
 """Puente coordinator dashboard (AGENTS.md, Users and screens). Protected by COORDINATOR_PIN.
 
-UI only: all logic lives in puente/ (store, seed, matcher). The live part refreshes every 5 seconds
-so messages from the public form appear without reloading.
+UI only: all logic lives in puente/ (store, seed, matcher). Layout follows the Figma frames
+"Coordinator dashboard - normal / red alert", "Message detail" and "Flags - examples".
+The live part refreshes every 5 seconds so messages from the public form appear without reloading.
 """
 
 import hashlib
 import hmac
 import html
 import json
+import re
+from datetime import datetime
 
 import folium
 import streamlit as st
@@ -19,42 +22,119 @@ from puente.settings import get_secret, load_api_key
 from puente.tools.geocode import distance_km
 
 SEED_RUN = ROOT / "eval" / "results" / "extractor_run3.json"
-URGENCY_COLOURS = {"red": "red", "orange": "orange", "green": "green"}
-BOARD_COLOURS = {"Needed": "#c62828", "OK": "#f9a825", "Enough": "#2e7d32"}
 MAP_CENTRE = [39.445, -0.385]  # Valencia city and l'Horta Sud; Chiva and Utiel are reachable by zooming out
 MAP_ZOOM = 12
+QUEUE_PREVIEW = 3  # matches shown before "Show N more matches"
+
+# Design tokens (Figma variables) used by pins and the few CSS rules below.
+RED, ORANGE, ORANGE_PIN, GREEN, BLUE = "#B42318", "#B54708", "#F79009", "#067647", "#1F5FBF"
+
+# Urgency is always icon + word, never colour alone.
+URGENCY = {
+    "red": ("red", "warning", "Red - risk to life"),
+    "orange": ("orange", "error", "Orange - soon"),
+    "green": ("green", "schedule", "Green - can wait"),
+}
+FLAG_BADGES = {
+    "injection": ("red", "block", "Injection attempt"),
+    "scam": ("red", "gpp_bad", "Possible scam"),
+    "money": ("gray", "euro", "Money offer"),
+    "unsafe_donation": ("orange", "do_not_disturb_on", "Unsafe donation"),
+    "out_of_scope": ("gray", "remove_circle", "Out of scope"),
+    "surplus": ("gray", "inventory_2", "Surplus"),
+    "duplicate_suspect": ("gray", "content_copy", "Possible duplicate"),
+}
+BOARD_CHIPS = {"Needed": ("primary", "add_circle"), "OK": ("gray", "check"), "Enough": ("gray", "done_all")}
+LANGUAGES = {"es": "Spanish", "ca": "Catalan", "en": "English"}
+
+CSS = f"""
+<style>
+/* Cards: keyed containers get a class st-key-<key>; give them the design's white surface. */
+[class*="st-key-card"], [class*="st-key-counter"], [class*="st-key-alertoffer"] {{
+  background: #FFFFFF; border-radius: 12px; }}
+[class*="st-key-counter"] {{ border: 1px solid #D3D8DF; padding: 10px 14px; }}
+[class*="st-key-counter_red_on"] {{ background: #FEF3F2; border-color: #FDA29B; }}
+[class*="st-key-counter_red_on"] [data-testid="stMetricValue"] {{ color: {RED}; }}
+/* Red alert banner */
+[class*="st-key-alert_"] {{ background: #FEF3F2; border: 2px solid {RED} !important; border-radius: 12px; }}
+[class*="st-key-alert_"] [data-testid="stBaseButton-primary"] {{ background: {RED}; border-color: {RED}; }}
+/* AI reason, follow-up and quote boxes */
+[class*="st-key-reason"] {{ background: #E6F2F1; border-radius: 8px; padding: 8px 12px; }}
+[class*="st-key-followup"], [class*="st-key-quote"], [class*="st-key-contact"] {{
+  background: #EEF1F4; border-radius: 8px; padding: 8px 12px; }}
+[class*="st-key-quote"] {{ border-left: 3px solid #8B95A1; }}
+/* Header pieces */
+.puente-brand {{ display: flex; align-items: center; gap: 12px; }}
+.puente-logo {{ width: 44px; height: 44px; border-radius: 10px; background: #0B6E69;
+  display: flex; align-items: center; justify-content: center; }}
+.puente-brand b {{ font-size: 30px; line-height: 1; }}
+.puente-brand small {{ color: #4A5563; font-size: 15px; }}
+.puente-clock {{ display: inline-flex; align-items: center; gap: 10px; background: #FFFFFF;
+  border: 1px solid #D3D8DF; border-radius: 999px; padding: 8px 16px; color: #4A5563; }}
+.puente-clock b {{ color: #16202C; font-size: 20px; }}
+.puente-label {{ font-size: 12px; font-weight: 700; letter-spacing: 0.06em; color: #4A5563; }}
+.puente-matched {{ display: flex; align-items: center; gap: 8px; color: #5F6B78; font-size: 13px; }}
+.puente-matched::before, .puente-matched::after {{ content: ""; flex: 1; height: 1px; background: #D3D8DF; }}
+</style>
+"""
+
+LOGO_SVG = (  # Material "link" icon, white on the teal logo tile
+    '<svg width="24" height="24" viewBox="0 0 24 24" fill="#FFFFFF" aria-hidden="true"><path d="M3.9 12c0-1.71 '
+    '1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v'
+    '1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg>')
 
 st.set_page_config(page_title="Puente · Coordinator", page_icon="🌉", layout="wide")
 load_api_key()
+st.markdown(CSS, unsafe_allow_html=True)
 
 
-# --- Access ---
+# --- Small helpers ---
 
-def require_pin() -> None:
-    """Simple coordinator PIN, remembered for this browser session."""
-    pin = get_secret("COORDINATOR_PIN")
-    if not pin:
-        st.error("Dashboard locked: COORDINATOR_PIN is not configured.")
-        st.stop()
-    if st.session_state.get("coordinator"):
-        return
-    st.title("Puente")
-    with st.form("pin"):
-        entered = st.text_input("Coordinator PIN", type="password")
-        if st.form_submit_button("Open dashboard"):
-            if hmac.compare_digest(entered.encode(), pin.encode()):
-                st.session_state["coordinator"] = True
-                st.rerun()
-            st.error("Wrong PIN.")
-    st.stop()
+def md(text: str | None) -> str:
+    """Escape untrusted text for st.markdown (no links, images, HTML or badges from messages)."""
+    safe = (text or "").replace("<", "&lt;").replace(">", "&gt;")  # no raw HTML; apostrophes stay readable
+    return re.sub(r"([\\`*_{}\[\]()#+\-.!|~:])", r"\\\1", safe)
 
 
-# --- Small views ---
+def badge(color: str, icon: str, text: str) -> str:
+    return f":{color}-badge[:material/{icon}: {text}]"
 
-def jitter(item_id: int) -> tuple[float, float]:
-    """Display-only offset (about 100 m) so pins in the same town do not stack. Stored data is unchanged."""
-    digest = hashlib.md5(str(item_id).encode()).digest()
-    return (digest[0] - 128) / 128 * 0.001, (digest[1] - 128) / 128 * 0.0013
+
+def urgency_badge(urgency: str | None) -> str:
+    color, icon, text = URGENCY.get(urgency or "", ("gray", "help", "Unknown urgency"))
+    return badge(color, icon, text)
+
+
+def item_name(what: str) -> str:
+    return what.replace("_", " ").replace("volunteer ", "volunteer: ").capitalize()
+
+
+def label(what: str, quantity, unit) -> str:
+    qty = "" if quantity is None else f" ×{quantity:g}"
+    return f"{item_name(what)}{qty}{f' {unit}' if unit and quantity is not None else ''}"
+
+
+def hhmm(timestamp: str | None) -> str:
+    try:
+        return datetime.fromisoformat(timestamp).strftime("%H:%M")
+    except (TypeError, ValueError):
+        return "--:--"
+
+
+def minutes_ago(timestamp: str | None) -> str:
+    try:
+        minutes = int((DEMO_NOW - datetime.fromisoformat(timestamp)).total_seconds() // 60)
+    except (TypeError, ValueError):
+        return ""
+    return "just now" if minutes <= 0 else f"{minutes} min ago"
+
+
+def short_name(name: str | None) -> str:
+    """'Javier Moreno' -> 'Javier M.' (names are coordinator-only, phones stay masked)."""
+    parts = (name or "").split()
+    if not parts:
+        return "Anonymous"
+    return parts[0] if len(parts) == 1 else f"{parts[0]} {parts[1][0]}."
 
 
 def phone(number: str | None) -> str:
@@ -67,151 +147,418 @@ def phone(number: str | None) -> str:
     return "••• ••• " + "".join(digits[-3:]) if digits else "•••"
 
 
-def label(what: str, quantity, unit) -> str:
-    qty = "" if quantity is None else f" ×{quantity:g}"
-    return f"{what.replace('_', ' ')}{qty}{f' {unit}' if unit and quantity is not None else ''}"
+def open_message(message_id: str) -> None:
+    st.session_state["open_message"] = message_id
 
 
-def build_map(items: list[dict]) -> folium.Map:
+# --- Access ---
+
+def require_pin() -> None:
+    """Simple coordinator PIN, remembered for this browser session."""
+    pin = get_secret("COORDINATOR_PIN")
+    if not pin:
+        st.error("Dashboard locked: COORDINATOR_PIN is not configured.")
+        st.stop()
+    if st.session_state.get("coordinator"):
+        return
+    _, middle, _ = st.columns([1, 1.2, 1])
+    with middle, st.container(border=True, key="card_pin"):
+        st.markdown(f'<div class="puente-brand"><div class="puente-logo">{LOGO_SVG}</div>'
+                    '<div><b>Puente</b><br><small>Coordinator dashboard</small></div></div>', unsafe_allow_html=True)
+        with st.form("pin", border=False):
+            entered = st.text_input("Coordinator PIN", type="password")
+            if st.form_submit_button("Open dashboard", type="primary", use_container_width=True):
+                if hmac.compare_digest(entered.encode(), pin.encode()):
+                    st.session_state["coordinator"] = True
+                    st.rerun()
+                st.error("Wrong PIN.")
+    st.stop()
+
+
+# --- Map ---
+
+def jitter(key: str) -> tuple[float, float]:
+    """Display-only offset (about 100 m) so pins in the same town do not stack. Stored data is unchanged."""
+    digest = hashlib.md5(key.encode()).digest()
+    return (digest[0] - 128) / 128 * 0.001, (digest[1] - 128) / 128 * 0.0013
+
+
+def pin_html(colour: str, border: str, glyph: str, text: str, round_marker: bool, bold: bool = False) -> str:
+    """A labelled pin like the design: round marker for needs, square for offers, always a text label."""
+    radius = "999px" if round_marker else "5px"
+    weight = 700 if bold else 600
+    return (f'<div style="display:inline-flex;align-items:center;gap:5px;background:#fff;border:2px solid {border};'
+            f'border-radius:999px;padding:2px 9px 2px 2px;box-shadow:0 2px 3px rgba(13,26,38,.18);white-space:nowrap;'
+            f'font:{weight} 12px \'Source Sans 3\',\'Source Sans Pro\',sans-serif;color:#16202C;'
+            f'transform:translate(-13px,-13px)"><span style="width:20px;height:20px;border-radius:{radius};'
+            f'background:{colour};color:#fff;display:inline-flex;align-items:center;justify-content:center;'
+            f'font-size:12px;font-weight:700">{glyph}</span>{html.escape(text)}</div>')
+
+
+def build_map(items: list[dict], alerts: list[dict], focus: tuple[float, float] | None) -> folium.Map:
     # scrollWheelZoom off: scrolling the dashboard over the map must not zoom it (use the +/- buttons)
-    fmap = folium.Map(location=MAP_CENTRE, zoom_start=MAP_ZOOM, tiles="OpenStreetMap", scrollWheelZoom=False)
+    fmap = folium.Map(location=list(focus) if focus else MAP_CENTRE, zoom_start=15 if focus else MAP_ZOOM,
+                      tiles="OpenStreetMap", scrollWheelZoom=False)
+    # Muted base map like the design (CartoDB Positron now needs an API key, so OSM tiles are softened instead).
+    fmap.get_root().header.add_child(folium.Element(
+        "<style>.leaflet-tile-pane{filter:grayscale(0.85) brightness(1.06) contrast(0.9);}</style>"))
+    red_ids = {a["id"] for a in alerts}
     for it in sorted(items, key=lambda i: i["id"]):
-        dlat, dlon = jitter(it["id"])
+        if it["message_id"] in red_ids:
+            continue  # a red message gets one red pin below, with its offer inside the alert
+        dlat, dlon = jitter(f"item{it['id']}")
         is_need = it["type"] == "need"
-        colour = URGENCY_COLOURS.get(it["urgency"], "gray") if is_need else "blue"
-        title = f"{'NEED' if is_need else 'OFFER'}: {label(it['what'], it['quantity'], it['unit'])}"
-        flags = ", ".join(json.loads(it["flags"] or "[]")) or "-"
-        left = "" if is_need else f"<br><b>Left:</b> {it['capacity_total'] - it['capacity_used']:g}"
-        verify = "<br><b>Needs verification</b>" if it["needs_verification"] and not it["verified"] else ""
-        popup = (f"<b>{html.escape(title)}</b> ({html.escape(it['message_id'])}, {html.escape(it['urgency'])})"
-                 f"<br><i>{html.escape(it['text'] or '')}</i><br><b>Where:</b> {html.escape(it['location_text'] or '')}"
-                 f"<br><b>Conditions:</b> {html.escape(it['conditions'] or '-')}<br><b>Flags:</b> {html.escape(flags)}"
-                 f"{left}{verify}")
-        folium.Marker(
-            [it["lat"] + dlat, it["lon"] + dlon],
-            tooltip=html.escape(title),
-            popup=folium.Popup(popup, max_width=320),
-            icon=folium.Icon(color=colour, icon="exclamation-sign" if is_need else "ok-sign"),
-        ).add_to(fmap)
+        text = f"{it['message_id']} · {item_name(it['what'])}"  # short labels: many pins share a town centre
+        if is_need:
+            urgency = it["urgency"]
+            colour, border, glyph = {"orange": (ORANGE_PIN, ORANGE, "!"), "green": (GREEN, GREEN, "✓")}.get(
+                urgency, (ORANGE_PIN, ORANGE, "!"))
+        else:
+            unverified = it["needs_verification"] and not it["verified"]
+            colour, border, glyph = BLUE, BLUE, "+"
+            text += " (unverified)" if unverified else ""
+        folium.Marker([it["lat"] + dlat, it["lon"] + dlon], tooltip=text,
+                      icon=folium.DivIcon(html=pin_html(colour, border, glyph, text, is_need), icon_size=(1, 1))
+                      ).add_to(fmap)
+    for alert in alerts:
+        if alert["lat"] is None:
+            continue
+        dlat, dlon = jitter(alert["id"])
+        text = f"{alert['id']} · RED ALERT" + (" + offer" if alert["offers"] else "")
+        folium.Marker([alert["lat"] + dlat, alert["lon"] + dlon], tooltip=text, z_index_offset=1000,
+                      icon=folium.DivIcon(html=pin_html(RED, RED, "⚠", text, True, bold=True), icon_size=(1, 1))
+                      ).add_to(fmap)
     return fmap
 
 
-def red_alert_card(conn, alert: dict) -> None:
-    source = "keyword safety net" if (alert["urgency_reason"] or "").startswith("safety net") else "model"
-    with st.container(border=True):
-        st.markdown(f"#### 🚨 RED ALERT · {alert['id']} · {alert['timestamp'] or ''}")
-        st.text(alert["text"])
-        st.markdown(f"**Where:** {html.escape(alert['location_text'] or 'unknown, ask the sender')}  \n"
-                    f"**Why red ({source}):** {html.escape(alert['urgency_reason'] or '')}  \n"
-                    f"**Contact:** {html.escape(alert['sender_name'] or '-')} · {html.escape(phone(alert['sender_phone']))}")
-        if alert["follow_up_question"]:
-            st.caption(f"Follow-up asked: {alert['follow_up_question']}")
-        for offer in alert["offers"]:
-            st.info(f"This message also offers help: **{label(offer['what'], offer['quantity'], offer['unit'])}**"
-                    f" ({offer['conditions'] or 'no conditions'}). Never auto-matched: use it directly.")
-        if st.button("Handled", key=f"handled_{alert['id']}", type="primary"):
-            store.mark_handled(conn, alert["id"])
+# --- Header, alerts, needs board ---
+
+def header(counts: dict) -> None:
+    brand, clock, c_new, c_red, c_pending = st.columns([2.4, 1.6, 1, 1, 1], vertical_alignment="center")
+    brand.markdown(f'<div class="puente-brand"><div class="puente-logo">{LOGO_SVG}</div><div><b>Puente</b><br>'
+                   '<small>Crisis help matcher | Valencia flood drill</small></div></div>', unsafe_allow_html=True)
+    clock.markdown(f'<span class="puente-clock">🕙 Demo clock <b>{DEMO_NOW:%b} {DEMO_NOW.day}, '
+                   f'{DEMO_NOW:%H:%M}</b></span>', unsafe_allow_html=True)
+    with c_new, st.container(key="counter_new"):
+        st.metric(":material/inbox: New messages", counts["new"])
+    with c_red, st.container(key="counter_red_on" if counts["red"] else "counter_red"):
+        st.metric(":material/warning: Red alerts", counts["red"])
+    with c_pending, st.container(key="counter_pending"):
+        st.metric(":material/link: Pending matches", counts["pending"])
+
+
+def red_alert(conn, alert: dict, total: int) -> None:
+    reason = alert["urgency_reason"] or ""
+    keyword = re.match(r"safety net: keyword '(.+)'", reason)
+    with st.container(border=True, key=f"alert_{alert['id']}"):
+        left, right = st.columns([2.3, 1], gap="large")
+        with left:
+            st.markdown(f":red[**:material/warning: RED ALERT - possible risk to life**]")
+            st.caption(f"Received {hhmm(alert['timestamp'])} ({minutes_ago(alert['timestamp'])}) | {alert['id']} | "
+                       f"Sender was told to call 112")
+            st.markdown(f"#### “{md(alert['text'])}”")
+            source = (badge("red", "key", f"Keyword detected: {md(keyword.group(1))}") if keyword
+                      else badge("red", "smart_toy", "AI urgency: red"))
+            where = badge("gray", "location_on", md(alert["location_text"] or "Location unknown, ask the sender"))
+            contact = badge("gray", "lock", f"Coordinator only: {md(alert['sender_name'] or '-')}, {md(phone(alert['sender_phone']))}")
+            st.markdown(f"{where} {source} {contact}")
+            if not keyword:
+                st.caption(f"Why red: {reason}")
+            if alert["follow_up_question"]:
+                st.caption(f"Follow-up asked (after the 112 reply): {alert['follow_up_question']}")
+            handled, details, on_map, note = st.columns([1, 1.1, 1.1, 2.2], vertical_alignment="center")
+            if handled.button("Handled", key=f"handled_{alert['id']}", type="primary", icon=":material/check:"):
+                store.mark_handled(conn, alert["id"])
+                st.rerun(scope="fragment")
+            if details.button("Open details", key=f"details_{alert['id']}"):
+                open_message(alert["id"])
+                st.rerun(scope="fragment")
+            if on_map.button("Show on map", key=f"onmap_{alert['id']}", type="tertiary", icon=":material/map:",
+                             disabled=alert["lat"] is None):
+                st.session_state["map_focus"] = (alert["lat"], alert["lon"])
+                st.rerun(scope="fragment")
+            note.caption("Stays pinned until a coordinator clicks Handled.")
+        with right:
+            st.markdown(badge("red", "notifications", f"{total} open alert{'s' if total != 1 else ''}"))
+            for offer in alert["offers"]:
+                with st.container(border=True, key=f"alertoffer_{offer['id']}"):
+                    st.markdown(f"{badge('blue', 'add_box', 'Offer')} This message also offers help")
+                    st.markdown(f"**{label(offer['what'], offer['quantity'], offer['unit'])}**"
+                                f"{' · ' + md(offer['conditions']) if offer['conditions'] else ''}")
+                    st.caption("Never auto-matched. Use it directly for the rescue.")
+
+
+def needs_board(board: dict[str, dict]) -> None:
+    order = {"Needed": 0, "OK": 1, "Enough": 2}
+    chips = []
+    for what, b in sorted(board.items(), key=lambda kv: (order[kv[1]["level"]], kv[0])):
+        color, icon = BOARD_CHIPS[b["level"]]
+        chips.append(f":{color}-badge[:material/{icon}: **{item_name(what)}** {b['level']}]")
+    with st.container(border=True, key="card_board"):
+        title, strip = st.columns([1, 7], vertical_alignment="center")
+        title.markdown(f"**Needs board**  \n:gray[Updated {DEMO_NOW:%H:%M}]")
+        strip.markdown(" ".join(chips) or ":gray[No items yet. Load seed messages to start.]")
+
+
+# --- Right column: match queue or message detail ---
+
+def match_card(conn, m: dict, index: int, total: int) -> None:
+    km = distance_km((m["need_lat"], m["need_lon"]), (m["offer_lat"], m["offer_lon"]))
+    with st.container(border=True, key=f"card_match_{m['id']}"):
+        top_l, top_r = st.columns([1, 1], vertical_alignment="center")
+        top_l.caption(f"Match {index} of {total}")
+        top_r.markdown(badge("gray", "near_me", f"{km:.1f} km"))
+        st.markdown(f"<span class='puente-label'>NEED</span> &nbsp;{urgency_badge(m['need_urgency'])}",
+                    unsafe_allow_html=True)
+        st.markdown(f"**“{md(m['need_text'])}”**")
+        st.caption(f"{label(m['need_what'], m['need_quantity'], m['need_unit'])} | {m['need_location'] or ''} | "
+                   f"{hhmm(m['need_timestamp'])} | {m['need_message']}")
+        st.markdown("<div class='puente-matched'>🔗 matched with</div>", unsafe_allow_html=True)
+        st.markdown(f"<span class='puente-label'>OFFER</span> &nbsp;{badge('blue', 'add_box', 'Offer')}",
+                    unsafe_allow_html=True)
+        st.markdown(f"“{md(m['offer_text'])}”")
+        st.caption(f"{short_name(m['offer_sender'])}, {m['offer_location'] or ''} | {hhmm(m['offer_timestamp'])} | "
+                   f"{m['offer_message']} | {label(m['offer_what'], m['offer_left'], m['offer_unit'])} left")
+        with st.container(key=f"reason_{m['id']}"):
+            st.markdown(f":primary[**:material/auto_awesome: AI reason**]  \n{md(m['reason'])} · matches {m['quantity']:g}")
+        approve, reject = st.columns(2)
+        if approve.button("Approve", key=f"approve_{m['id']}", type="primary", icon=":material/check:",
+                          use_container_width=True):
+            try:
+                qty = store.approve_match(conn, m["id"])
+                st.session_state["queue_notice"] = (
+                    "ok", f"Approved {m['need_message']} ← {m['offer_message']}: {qty:g} matched. "
+                          f"Contacts are in the Approved matches tab.")
+            except ValueError as err:
+                st.session_state["queue_notice"] = ("warn", f"Could not approve: {err}. Run the matcher again.")
+            st.rerun(scope="fragment")
+        if reject.button("Reject", key=f"reject_{m['id']}", icon=":material/close:", use_container_width=True):
+            store.reject_match(conn, m["id"])
             st.rerun(scope="fragment")
 
 
-def needs_board_strip(board: dict[str, dict]) -> None:
-    chips = " ".join(
-        f"<span style='background:{BOARD_COLOURS[b['level']]};color:white;padding:3px 9px;border-radius:12px;"
-        f"margin:2px;display:inline-block;font-size:0.85rem'>{w.replace('_', ' ')}: {b['level']} "
-        f"({b['offer_left']:g}/{b['open_need']:g})</span>"
-        for w, b in sorted(board.items(), key=lambda kv: (list(BOARD_COLOURS).index(kv[1]["level"]), kv[0])))
-    st.markdown(f"**Needs board** (offered / needed) &nbsp; {chips or 'no items yet'}", unsafe_allow_html=True)
-
-
 def match_queue(conn) -> None:
-    st.subheader("Match queue")
+    pending = store.pending_matches(conn)
+    st.markdown(f"### Match queue &nbsp;:primary-badge[{len(pending)} pending]")
+    st.caption("AI proposes, you decide. Nothing is sent until you approve.")
     notice = st.session_state.pop("queue_notice", None)  # survives the fragment rerun after a click
     if notice:
         (st.success if notice[0] == "ok" else st.warning)(notice[1])
-    pending = store.pending_matches(conn)
     if not pending:
-        st.caption("No proposed matches. Press **Run matcher** to propose some.")
-    for m in pending:
-        km = distance_km((m["need_lat"], m["need_lon"]), (m["offer_lat"], m["offer_lon"]))
-        with st.container(border=True):
-            st.markdown(
-                f"**Need** {m['need_message']}: {label(m['need_what'], m['need_quantity'], m['need_unit'])}"
-                f" · {html.escape(m['need_location'] or '')}  \n"
-                f"**Offer** {m['offer_message']}: {label(m['offer_what'], m['offer_left'], m['offer_unit'])} left"
-                f" · {html.escape(m['offer_location'] or '')}  \n"
-                f"_{html.escape(m['reason'] or '')}_ · {km:.1f} km · match {m['quantity']:g}")
-            approve, reject = st.columns(2)
-            if approve.button("Approve", key=f"approve_{m['id']}", type="primary", use_container_width=True):
-                try:
-                    qty = store.approve_match(conn, m["id"])
-                    st.session_state["queue_notice"] = (
-                        "ok", f"Approved {m['need_message']} ← {m['offer_message']}: {qty:g} matched. "
-                              f"Contacts are shared below.")
-                except ValueError as err:
-                    st.session_state["queue_notice"] = ("warn", f"Could not approve: {err}. Run the matcher again.")
-                st.rerun(scope="fragment")
-            if reject.button("Reject", key=f"reject_{m['id']}", use_container_width=True):
-                store.reject_match(conn, m["id"])
-                st.rerun(scope="fragment")
+        st.info("No proposed matches. Press **Run matcher** to propose some.", icon=":material/link_off:")
+    show_all = st.session_state.get("show_all_matches", False)
+    shown = pending if show_all else pending[:QUEUE_PREVIEW]
+    for index, m in enumerate(shown, start=1):
+        match_card(conn, m, index, len(pending))
+    hidden = len(pending) - len(shown)
+    if hidden and st.button(f"Show {hidden} more match{'es' if hidden != 1 else ''}", type="tertiary",
+                            use_container_width=True):
+        st.session_state["show_all_matches"] = True
+        st.rerun(scope="fragment")
 
-    approved = store.approved_matches(conn)
-    if approved:
-        st.subheader("Approved (contacts shared)")
-        for m in approved:
-            st.markdown(
-                f"✅ {m['need_message']} {label(m['need_what'], m['quantity'], m['need_unit'])} ← {m['offer_message']}"
-                f"  \nNeed: {html.escape(m['need_name'] or '-')} · {html.escape(phone(m['need_phone']))}"
-                f" · Offer: {html.escape(m['offer_name'] or '-')} · {html.escape(phone(m['offer_phone']))}")
 
+def detail_row(name: str, value: str) -> None:
+    left, right = st.columns([1, 2.2])
+    left.caption(name)
+    right.markdown(value)
+
+
+def message_detail(conn, message_id: str) -> None:
+    if st.button("Back to match queue", icon=":material/arrow_back:", type="tertiary"):
+        st.session_state.pop("open_message", None)
+        st.rerun(scope="fragment")
+    msg = store.message_detail(conn, message_id)
+    if msg is None:
+        st.warning("This message no longer exists (the seed messages may have been reloaded).")
+        return
+    items = msg["items"]
+    with st.container(border=True, key="card_detail"):
+        st.markdown(f"### Message {msg['id']}")
+        kinds = sorted({i["type"] for i in items})
+        type_badges = " ".join(badge("blue", "add_box", "Offer") if k == "offer" else badge("gray", "person", "Need")
+                               for k in kinds)
+        st.markdown(f"{urgency_badge(msg['urgency'])} {type_badges}")
+        source = "via public form" if msg["id"].startswith("w") else "seed message"
+        st.caption(f"Received {hhmm(msg['timestamp'])} | {LANGUAGES.get(msg['language'] or '', msg['language'] or '?')} | "
+                   f"{source} | status `{msg['status']}`")
+        st.markdown("<span class='puente-label'>ORIGINAL MESSAGE</span>", unsafe_allow_html=True)
+        with st.container(key="quote_detail"):
+            st.markdown(f"“{md(msg['text'])}”")
+        st.markdown("<span class='puente-label'>EXTRACTED CARD (AI)</span>", unsafe_allow_html=True)
+        if not items:
+            detail_row("Items", ":gray[None extracted]")
+        for it in items:
+            verify = ""
+            if it["needs_verification"]:
+                verify = " " + (badge("green", "verified_user", "Verified") if it["verified"]
+                                else badge("gray", "shield", "Needs verification"))
+            detail_row("Type", f"{'Offer' if it['type'] == 'offer' else 'Need'} · {it['category'].capitalize()}{verify}")
+            conditions = f"  \n{md(it['conditions'])}" if it["conditions"] else ""
+            detail_row("Item", f"**{md(label(it['what'], it['quantity'], it['unit']))}**{conditions}")
+        located = "on the map" if msg["lat"] is not None else "not located yet"
+        detail_row("Location", f"**{md(msg['location_text'] or 'Unknown')}**  \n:gray[{located}]")
+        detail_row("Urgency", f"{urgency_badge(msg['urgency'])}  \n:gray[Reason: {md(msg['urgency_reason'])}]")
+        flags = " ".join(badge(*FLAG_BADGES.get(f, ("gray", "flag", f))) for f in msg["flags"]) or "None"
+        detail_row("Flags", flags)
+        detail_row("Follow-up", f"**{md(msg['follow_up_question'])}**  \n:gray[Suggested question to ask the sender]"
+                   if msg["follow_up_question"] else "None")
+        st.markdown("<span class='puente-label'>CONTACT</span>", unsafe_allow_html=True)
+        with st.container(key="contact_detail"):
+            st.markdown(f":material/lock: **{md(msg['sender_name'] or 'No name given')}**  \n{md(phone(msg['sender_phone']))}")
+        st.caption("Visible only to coordinators. Not shared with volunteers until you approve a match.")
+        find, review = st.columns(2)
+        if find.button("Find matches", type="primary", icon=":material/search:", use_container_width=True,
+                       help="Runs the matcher for all open needs (about 15 small model calls)."):
+            with st.spinner("Proposing matches…"):
+                summary = matcher.run_for_open_needs(conn)
+            st.session_state["queue_notice"] = ("ok", f"{summary['proposals']} proposals for {summary['needs']} open needs.")
+            st.session_state.pop("open_message", None)
+            st.rerun(scope="fragment")
+        if msg["status"] in ("needs_review", "needs_follow_up") and review.button(
+                "Mark reviewed", icon=":material/check:", use_container_width=True, key="detail_reviewed"):
+            store.set_message_status(conn, msg["id"], "reviewed")
+            st.rerun(scope="fragment")
+        with st.expander("Edit extraction (read-only in this version)", icon=":material/edit:"):
+            for it in items:
+                st.text_input("Item", label(it["what"], it["quantity"], it["unit"]), disabled=True, key=f"ro_item_{it['id']}")
+                st.text_input("Conditions", it["conditions"] or "", disabled=True, key=f"ro_cond_{it['id']}")
+            st.text_input("Location", msg["location_text"] or "", disabled=True, key="ro_location")
+            st.caption("Editing is not available yet; ask the sender and re-send if the extraction is wrong.")
+
+
+# --- Live panel (refreshes every 5 seconds) ---
 
 @st.fragment(run_every=5)
 def live_panel() -> None:
-    """Everything that changes when new messages arrive. Refreshes every 5 seconds."""
     conn = store.connect()
     try:
-        counts = store.counters(conn)
-        a, b, c = st.columns(3)
-        a.metric("New messages", counts["new"])
-        b.metric("Red alerts", counts["red"])
-        c.metric("Pending matches", counts["pending"])
+        header(store.counters(conn))
+        alerts = store.red_alerts(conn)
+        for alert in alerts:
+            red_alert(conn, alert, len(alerts))
+        needs_board(store.needs_board(conn))
 
-        for alert in store.red_alerts(conn):
-            red_alert_card(conn, alert)
-
-        needs_board_strip(store.needs_board(conn))
-
-        left, right = st.columns([3, 2])
-        with left:
-            items = store.map_items(conn)
-            st.caption(f"{sum(i['type'] == 'need' for i in items)} needs (red / orange / green) · "
-                       f"{sum(i['type'] == 'offer' for i in items)} offers (blue). Pins are spread slightly "
-                       f"so pins in the same town don't stack.")
-            st_folium(build_map(items), key="map", height=560, use_container_width=True, returned_objects=[])
+        left, right = st.columns([2, 1], gap="large")
+        with left, st.container(border=True, key="card_map"):
+            title, legend = st.columns([1, 3], vertical_alignment="center")
+            title.markdown("### Map")
+            legend.markdown(" ".join([badge("red", "warning", "Red need"), badge("orange", "error", "Orange need"),
+                                      badge("green", "schedule", "Green need"), badge("blue", "add_box", "Offer")]))
+            focus = st.session_state.get("map_focus")
+            clicked = st_folium(build_map(store.map_items(conn), alerts, focus), key="map", height=560,
+                                use_container_width=True, returned_objects=["last_object_clicked_tooltip"])
+            st.caption("Click a pin to open the message. Needs are round, offers are square, and every pin has a text "
+                       "label. Pins in the same town are spread slightly so they don't stack.")
+            if focus and st.button("Reset map view", type="tertiary", icon=":material/zoom_out_map:"):
+                st.session_state.pop("map_focus", None)
+                st.rerun(scope="fragment")
+        tooltip = (clicked or {}).get("last_object_clicked_tooltip")
+        if tooltip and tooltip != st.session_state.get("last_click"):  # a new click, not the remembered one
+            st.session_state["last_click"] = tooltip
+            open_message(tooltip.split(" · ")[0])
         with right:
-            match_queue(conn)
+            if st.session_state.get("open_message"):
+                message_detail(conn, st.session_state["open_message"])
+            else:
+                match_queue(conn)
     finally:
         conn.close()
 
 
-def review_list() -> None:
+# --- Tabs: review list, all messages, approved matches ---
+
+def review_card(conn, msg: dict, badges: list[str], note_title: str, note: str, action: tuple | None) -> None:
+    with st.container(border=True, key=f"card_review_{msg['id']}"):
+        col_badges, col_text, col_note, col_actions = st.columns([1.3, 2.6, 2.6, 1.7], vertical_alignment="center")
+        col_badges.markdown("  \n".join(badges))
+        col_text.markdown(f"**“{md(msg['text'])}”**")
+        col_text.caption(f"{hhmm(msg['timestamp'])} | {msg.get('location_text') or 'No location'} | {msg['id']}")
+        with col_note, st.container(key=f"followup_{msg['id']}"):
+            st.markdown(f":primary[**:material/auto_awesome: {note_title}**]  \n{md(note)}")
+        open_col, act_col = col_actions.columns([1, 1.6])
+        if open_col.button("Open", key=f"open_{msg['id']}"):
+            open_message(msg["id"])
+            st.rerun()
+        if action:
+            text, icon, callback = action
+            if act_col.button(text, key=f"act_{msg['id']}", type="tertiary", icon=icon):
+                callback()
+                st.rerun()
+
+
+def review_tab(conn, waiting: list[dict], unverified: list[dict]) -> None:
+    st.caption("Messages the AI could not handle alone. Each one shows the follow-up question the AI suggests.")
+    if not waiting and not unverified:
+        st.success("Nothing to review.", icon=":material/task_alt:")
+    for msg in waiting:
+        flags = json.loads(msg["flags"] or "[]")
+        badges = [badge(*FLAG_BADGES[f]) for f in flags if f in FLAG_BADGES]
+        if msg["status"] == "needs_follow_up":
+            badges.append(badge("gray", "help", "Needs follow-up"))
+        if (msg["confidence"] or 0) < 0.5 and not flags:
+            badges.append(badge("gray", "speed", "Low confidence"))
+        badges.append(urgency_badge(msg["urgency"]))
+        blocked = {"injection", "scam"} & set(flags)
+        if blocked:
+            note_title, note = "AI note", "Excluded from AI matching. Shown as plain text only. No follow-up."
+            action = ("Dismiss", ":material/close:", lambda m=msg: store.set_message_status(conn, m["id"], "dismissed"))
+        else:
+            note_title = "AI follow-up question"
+            note = msg["follow_up_question"] or "No question suggested. Open the message to check it."
+            action = ("Mark reviewed", ":material/check:",
+                      lambda m=msg: store.set_message_status(conn, m["id"], "reviewed"))
+        review_card(conn, msg, badges, note_title, note, action)
+    for item in unverified:
+        source = store.message_detail(conn, item["message_id"]) or {}
+        msg = {"id": item["message_id"], "text": item["text"], "timestamp": source.get("timestamp"),
+               "location_text": item["location_text"]}
+        badges = [badge("gray", "shield", "Needs verification"), badge("blue", "add_box", "Offer")]
+        note = ("Medical and care offers are matched only after a coordinator checks them. Ask for a professional "
+                "registration number or the NGO they work with.")
+        action = ("Mark verified", ":material/verified_user:", lambda i=item: store.mark_verified(conn, i["id"]))
+        review_card(conn, msg, badges, "Why it is flagged", note, action)
+
+
+def all_messages_tab(conn, messages: list[dict]) -> None:
+    rows = [{"Time": hhmm(m["timestamp"]), "ID": m["id"],
+             "Urgency": URGENCY.get(m["urgency"], ("", "", m["urgency"]))[2],
+             "Status": m["status"], "Items": m["item_count"], "Location": m["location_text"] or "-",
+             "Message": m["text"]} for m in messages]
+    event = st.dataframe(rows, hide_index=True, use_container_width=True, on_select="rerun",
+                         selection_mode="single-row", key="all_messages")
+    st.caption("Select a row to open the message in the right column.")
+    selected = event.selection.rows if event else []
+    if selected and st.session_state.get("last_row") != messages[selected[0]]["id"]:
+        st.session_state["last_row"] = messages[selected[0]]["id"]
+        open_message(messages[selected[0]]["id"])
+        st.rerun()
+
+
+def approved_tab(approved: list[dict]) -> None:
+    if not approved:
+        st.caption("No approved matches yet.")
+    for m in approved:
+        with st.container(border=True, key=f"card_approved_{m['id']}"):
+            st.markdown(f"{badge('green', 'check_circle', 'Approved')} **{m['need_message']}** "
+                        f"{md(label(m['need_what'], m['quantity'], m['need_unit']))} ← **{m['offer_message']}** "
+                        f"{md(item_name(m['offer_what']))}")
+            st.caption(f"Need: {m['need_name'] or '-'} · {phone(m['need_phone'])}  |  "
+                       f"Offer: {m['offer_name'] or '-'} · {phone(m['offer_phone'])}")
+
+
+def tabs() -> None:
     conn = store.connect()
     try:
         waiting, unverified = store.review_messages(conn), store.unverified_volunteers(conn)
-        with st.expander(f"Review list ({len(waiting)} messages, {len(unverified)} to verify)"):
-            for msg in waiting:
-                flags = ", ".join(json.loads(msg["flags"] or "[]")) or "-"
-                st.markdown(f"**{msg['id']}** · `{msg['status']}` · flags: {flags} · urgency {msg['urgency']}")
-                st.text(msg["text"])
-                if msg["follow_up_question"]:
-                    st.caption(f"Follow-up question: {msg['follow_up_question']}")
-                st.divider()
-            for item in unverified:
-                col_text, col_button = st.columns([4, 1])
-                col_text.markdown(f"**{item['message_id']}** · {label(item['what'], item['quantity'], item['unit'])}"
-                                  f" · {html.escape(item['conditions'] or '')} · {html.escape(item['location_text'] or '')}")
-                if col_button.button("Mark verified", key=f"verify_{item['id']}"):
-                    store.mark_verified(conn, item["id"])
-                    st.rerun()
+        messages, approved = store.all_messages(conn), store.approved_matches(conn)
+        review, everything, done = st.tabs([f"Review list ({len(waiting) + len(unverified)})",
+                                            f"All messages ({len(messages)})", f"Approved matches ({len(approved)})"])
+        with review:
+            review_tab(conn, waiting, unverified)
+        with everything:
+            all_messages_tab(conn, messages)
+        with done:
+            approved_tab(approved)
     finally:
         conn.close()
 
@@ -220,22 +567,18 @@ def review_list() -> None:
 
 require_pin()
 
-head, load_col, run_col = st.columns([4, 1, 1])
-head.title("Puente")
-head.caption(f"Coordinator dashboard · demo clock {DEMO_NOW:%Y-%m-%d %H:%M} · fictional flood drill, Valencia")
-head.toggle("Show contacts", key="show_contacts",
-            help="Phone numbers are masked to the last 3 digits until you turn this on.")
-
-if load_col.button("Load seed messages", use_container_width=True):
+tools_note, load_col, run_col, contacts_col = st.columns([4, 1.2, 1.2, 1.2], vertical_alignment="center")
+tools_note.caption("Coordinator tools")
+if load_col.button("Load seed messages", icon=":material/restart_alt:", use_container_width=True):
     conn = store.connect()
     try:
         with st.spinner("Loading seed messages…"):
             count = seed.load_run(conn, SEED_RUN)
+        st.session_state.pop("open_message", None)
         st.toast(f"Loaded {count} seed messages (no model calls).")
     finally:
         conn.close()
-
-if run_col.button("Run matcher", use_container_width=True, type="primary"):
+if run_col.button("Run matcher", icon=":material/link:", type="primary", use_container_width=True):
     conn = store.connect()
     try:
         with st.spinner("Proposing matches for all open needs…"):
@@ -244,6 +587,9 @@ if run_col.button("Run matcher", use_container_width=True, type="primary"):
                  f"({summary['llm_calls']} model calls).")
     finally:
         conn.close()
+contacts_col.toggle("Show contacts", key="show_contacts",
+                    help="Phone numbers are masked to the last 3 digits until you turn this on.")
 
 live_panel()
-review_list()
+st.divider()
+tabs()

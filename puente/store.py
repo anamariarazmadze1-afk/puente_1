@@ -306,7 +306,10 @@ def _match_rows(conn: sqlite3.Connection, status: str, with_contacts: bool) -> l
                    o.what AS offer_what, o.unit AS offer_unit, o.conditions AS offer_conditions,
                    o.message_id AS offer_message, o.capacity_total - o.capacity_used AS offer_left,
                    nm.location_text AS need_location, om.location_text AS offer_location,
-                   nm.lat AS need_lat, nm.lon AS need_lon, om.lat AS offer_lat, om.lon AS offer_lon
+                   nm.lat AS need_lat, nm.lon AS need_lon, om.lat AS offer_lat, om.lon AS offer_lon,
+                   nm.text AS need_text, om.text AS offer_text, nm.urgency AS need_urgency,
+                   nm.timestamp AS need_timestamp, om.timestamp AS offer_timestamp,
+                   nm.sender_name AS need_sender, om.sender_name AS offer_sender
                    {contacts}
             FROM matches x
             JOIN items n ON n.id = x.need_item_id JOIN messages nm ON nm.id = n.message_id
@@ -316,7 +319,9 @@ def _match_rows(conn: sqlite3.Connection, status: str, with_contacts: bool) -> l
 
 
 def pending_matches(conn: sqlite3.Connection) -> list[dict]:
-    """Proposed matches that can still be approved, for the queue. No names or phone numbers (rule 8).
+    """Proposed matches that can still be approved, for the queue (coordinator only).
+
+    Includes both messages' text, urgency, time and sender name; never phone numbers (rule 8).
 
     Proposals whose offer is now full or whose need is now covered are hidden; the next
     "Run matcher" replaces them.
@@ -328,6 +333,46 @@ def pending_matches(conn: sqlite3.Connection) -> list[dict]:
 def approved_matches(conn: sqlite3.Connection) -> list[dict]:
     """Approved matches with both sides' contact details: shared only after approval (rule 8)."""
     return _match_rows(conn, "approved", with_contacts=True)
+
+
+def message_detail(conn: sqlite3.Connection, message_id: str) -> dict | None:
+    """One message with all its items, for the dashboard's detail panel. None if it does not exist."""
+    row = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
+    if row is None:
+        return None
+    detail = dict(row)
+    detail["flags"] = json.loads(detail["flags"] or "[]")
+    detail["items"] = [dict(r) for r in conn.execute(
+        "SELECT * FROM items WHERE message_id = ? ORDER BY id", (message_id,))]
+    return detail
+
+
+def all_messages(conn: sqlite3.Connection) -> list[dict]:
+    """Every message, newest first, with its item count. No phone numbers."""
+    rows = conn.execute(
+        """SELECT m.id, m.timestamp, m.text, m.language, m.location_text, m.urgency, m.flags, m.status,
+                  m.sender_name, (SELECT COUNT(*) FROM items i WHERE i.message_id = m.id) AS item_count
+           FROM messages m ORDER BY m.timestamp DESC, m.id DESC""").fetchall()
+    return [dict(r) for r in rows]
+
+
+# Coordinator review actions and the message status they set (AGENTS.md status values).
+_REVIEW_ACTIONS = {"reviewed": "active", "dismissed": "declined"}
+
+
+def set_message_status(conn: sqlite3.Connection, message_id: str, action: str) -> str:
+    """A coordinator marks a message "reviewed" (status active) or "dismissed" (status declined).
+
+    Only these two actions are allowed. Returns the new status. Raises ValueError otherwise.
+    """
+    if action not in _REVIEW_ACTIONS:
+        raise ValueError(f"unknown review action: {action!r}")
+    status = _REVIEW_ACTIONS[action]
+    with conn:
+        updated = conn.execute("UPDATE messages SET status = ? WHERE id = ?", (status, message_id)).rowcount
+    if not updated:
+        raise ValueError(f"message {message_id!r} not found")
+    return status
 
 
 def decided_pairs(conn: sqlite3.Connection, need_item_id: int) -> set[int]:

@@ -93,9 +93,34 @@ def main() -> None:
         check("board open need", board["open_need"], 1)
         check("board offer left", board["offer_left"], 2)
         check("board level", board["level"], "OK")
+
+        # 6. Read-only helpers for the redesigned dashboard.
+        store.save_proposals(conn, need_b, [{"offer_item_id": offer_2, "quantity": 1, "reason": "t"}])
+        pending = store.pending_matches(conn)
+        check("pending has message texts", [(p["need_text"], p["offer_text"]) for p in pending], [("test", "test")])
+        check("pending has no phone numbers", any("phone" in k for k in pending[0]), False)
+        detail = store.message_detail(conn, "need_a")
+        check("detail items", [(i["what"], i["status"]) for i in detail["items"]], [("water", "covered")])
+        check("detail flags parsed", detail["flags"], [])
+        check("detail of unknown message", store.message_detail(conn, "nope"), None)
+        listed = store.all_messages(conn)
+        check("all messages count", len(listed), 4)
+        check("all messages item count", {m["id"]: m["item_count"] for m in listed}["offer_1"], 1)
+
+        # 7. Review actions: only "reviewed" and "dismissed".
+        check("mark reviewed", store.set_message_status(conn, "need_b", "reviewed"), "active")
+        check("status after reviewed", row(conn, "messages", "need_b")["status"], "active")
+        check("dismiss", store.set_message_status(conn, "offer_2", "dismissed"), "declined")
+        for name, action, mid in [("unknown action raises", "archived", "need_b"),
+                                  ("unknown message raises", "reviewed", "nope")]:
+            try:
+                store.set_message_status(conn, mid, action)
+                failures.append(f"{name}: no error")
+            except ValueError:
+                pass
         conn.close()
 
-    total = 19
+    total = 31
     print(f"{total - len(failures)}/{total} checks pass")
     for f in failures:
         print("FAIL", f)
