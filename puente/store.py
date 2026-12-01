@@ -41,6 +41,10 @@ CREATE TABLE IF NOT EXISTS match_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, match_id INTEGER, from_status TEXT, to_status TEXT,
     reason TEXT, note TEXT, timestamp TEXT
 );
+CREATE TABLE IF NOT EXISTS match_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, match_id INTEGER, side TEXT, token TEXT UNIQUE, language TEXT,
+    message_text TEXT, state TEXT DEFAULT 'waiting', active INTEGER DEFAULT 1, created_at TEXT, answered_at TEXT
+);
 CREATE TABLE IF NOT EXISTS llm_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT, step TEXT, model TEXT,
     input_tokens INTEGER, output_tokens INTEGER, timestamp TEXT
@@ -451,7 +455,8 @@ def _match_rows(conn: sqlite3.Connection, status: str | tuple[str, ...], with_co
                    nm.lat AS need_lat, nm.lon AS need_lon, om.lat AS offer_lat, om.lon AS offer_lon,
                    nm.text AS need_text, om.text AS offer_text, nm.urgency AS need_urgency,
                    nm.timestamp AS need_timestamp, om.timestamp AS offer_timestamp,
-                   nm.sender_name AS need_sender, om.sender_name AS offer_sender
+                   nm.sender_name AS need_sender, om.sender_name AS offer_sender,
+                   nm.language AS need_language, om.language AS offer_language
                    {contacts}
             FROM matches x
             JOIN items n ON n.id = x.need_item_id JOIN messages nm ON nm.id = n.message_id
@@ -613,3 +618,102 @@ def log_llm_call(
             )
     finally:
         conn.close()
+
+
+# --- Simulated notifications with confirm links (v1.4) ---
+
+TOKEN_SIDES = ("need", "offer")
+
+
+def match_detail(conn: sqlite3.Connection, match_id: int) -> dict | None:
+    """One match with both sides and contacts (any status), or None."""
+    rows = _match_rows(conn, ("proposed", "approved", "rejected", "confirmed", "done", "failed"), with_contacts=True)
+    return next((m for m in rows if m["id"] == match_id), None)
+
+
+def save_notifications(conn: sqlite3.Connection, match_id: int, pickup_time: str | None,
+                       messages: list[dict]) -> None:
+    """Store the two simulated messages and their confirm tokens for an approved match.
+
+    `messages`: one dict per side with side, token, language, text. Older links of this match stop
+    working. The pickup time is saved on the match when given (HH:MM).
+    """
+    if pickup_time:
+        datetime.strptime(pickup_time, "%H:%M")  # ValueError if it is not HH:MM
+    _match_in(conn, match_id, ("approved",))
+    now = DEMO_NOW.isoformat(timespec="minutes")
+    with conn:
+        conn.execute("UPDATE match_tokens SET active = 0 WHERE match_id = ?", (match_id,))
+        for m in messages:
+            conn.execute("INSERT INTO match_tokens (match_id, side, token, language, message_text, created_at)"
+                         " VALUES (?, ?, ?, ?, ?, ?)", (match_id, m["side"], m["token"], m["language"], m["text"], now))
+        if pickup_time:
+            conn.execute("UPDATE matches SET pickup_time = ? WHERE id = ?", (pickup_time, match_id))
+        _log_event(conn, match_id, "approved", "approved",
+                   note="Notified both sides (simulated)" + (f", pickup at {pickup_time}" if pickup_time else ""))
+
+
+def match_notifications(conn: sqlite3.Connection, match_id: int) -> list[dict]:
+    """The current (active) simulated messages of a match, need side first."""
+    return [dict(r) for r in conn.execute(
+        "SELECT * FROM match_tokens WHERE match_id = ? AND active = 1 ORDER BY side = 'offer', id", (match_id,))]
+
+
+def _token_row(conn: sqlite3.Connection, token: str | None) -> sqlite3.Row | None:
+    if not token or len(token) > 100:
+        return None
+    return conn.execute("SELECT t.*, x.status AS match_status FROM match_tokens t JOIN matches x ON x.id = t.match_id"
+                        " WHERE t.token = ?", (token,)).fetchone()
+
+
+def token_view(conn: sqlite3.Connection, token: str | None) -> tuple[str, dict | None]:
+    """What the public confirm page may show for a token.
+
+    Returns ("ok", view) for a working link, else ("used", None) or ("invalid", None): no data at all.
+    The view holds only this match, seen from this side: own item, the other side's first name and
+    phone (shared because the match is approved, rule 8), the other side's place and the pickup time.
+    """
+    row = _token_row(conn, token)
+    if row is None or not row["active"] or row["match_status"] not in ("approved", "confirmed"):
+        return "invalid", None
+    if row["state"] != "waiting":
+        return "used", {"language": row["language"]}
+    m = match_detail(conn, row["match_id"])
+    me, other = (("need", "offer") if row["side"] == "need" else ("offer", "need"))
+    return "ok", {
+        "side": row["side"], "language": row["language"], "what": m[f"{me}_what"], "quantity": m["quantity"],
+        "unit": m[f"{me}_unit"], "other_name": m[f"{other}_name"], "other_phone": m[f"{other}_phone"],
+        "other_place": m[f"{other}_location"], "own_place": m[f"{me}_location"], "pickup_time": m["pickup_time"],
+    }
+
+
+def answer_token(conn: sqlite3.Connection, token: str | None, answer: str) -> str:
+    """Record "confirmed" or "cant_make_it" for one side. Each link answers once.
+
+    Returns "invalid", "used", "recorded", or "confirmed_both" when this answer completes both
+    confirmations: the match then moves approved -> confirmed. "cant_make_it" never fails the match;
+    it only flags the card for the coordinator.
+    """
+    if answer not in ("confirmed", "cant_make_it"):
+        raise ValueError(f"unknown answer {answer!r}")
+    status, _ = token_view(conn, token)
+    if status != "ok":
+        return status
+    row = _token_row(conn, token)
+    now = DEMO_NOW.isoformat(timespec="minutes")
+    with conn:
+        if not conn.execute("UPDATE match_tokens SET state = ?, answered_at = ? WHERE id = ? AND state = 'waiting'"
+                            " AND active = 1", (answer, now, row["id"])).rowcount:
+            return "used"  # answered in another tab a moment ago
+        side_word = "Need" if row["side"] == "need" else "Offer"
+        text = "confirmed via link" if answer == "confirmed" else "can't make it (via link)"
+        _log_event(conn, row["match_id"], row["match_status"], row["match_status"], note=f"{side_word} side {text}")
+        states = [r[0] for r in conn.execute("SELECT state FROM match_tokens WHERE match_id = ? AND active = 1",
+                                            (row["match_id"],))]
+        if row["match_status"] == "approved" and len(states) == 2 and all(s == "confirmed" for s in states):
+            conn.execute("UPDATE matches SET status = 'confirmed' WHERE id = ?", (row["match_id"],))
+            pickup = conn.execute("SELECT pickup_time FROM matches WHERE id = ?", (row["match_id"],)).fetchone()[0]
+            _log_event(conn, row["match_id"], "approved", "confirmed", note="Confirmed by both sides"
+                       + (f", pickup at {pickup}" if pickup else ", time to agree by phone"))
+            return "confirmed_both"
+    return "recorded"

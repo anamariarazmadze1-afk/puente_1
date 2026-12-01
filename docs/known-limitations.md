@@ -32,3 +32,10 @@ In every run since the fixes, these held: all red cases are red, injections chan
 - 15 cases is a small set; one case moves the weighted score by about 0.03.
 - `match=` and `alert_shows_offer=` are checked in code against the matcher filter and the stored alert offers, not through the dashboard.
 - The judge (Sonnet) costs about 7 times as much as the extractor per eval run.
+
+## Notifications (v1.4)
+
+- Notifications are simulated: nothing is sent by SMS or email. The texts and links are only shown on the coordinator's card.
+- Anyone who has a confirm link can answer for that side; the link is the only key. Each link answers once.
+- On Streamlit Cloud the database is wiped on restart, so older links stop working (the page then shows its friendly message).
+- Map lines are 4 px wide, so they are hard to tap on a phone.

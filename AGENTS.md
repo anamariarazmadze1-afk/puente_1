@@ -29,11 +29,18 @@ This is a university project (Esade, Data Sciences for Intrapreneurs).
    - Map lines join a need to its offer: dashed = proposed, solid = approved or confirmed, green = done. Clicking a line shows "need -> offer, distance, status".
    - After "Run matcher", a summary box shows how many needs were checked, how many got options, and why the others did not (the AI found nothing that fits, no offer within 10 km, only unverified volunteers nearby, waiting for a location, red). Code only, no extra LLM call.
    - Active matches tab: one card per approved or confirmed match (both sides, distance, masked contacts, next step) with Confirm (pickup time HH:MM), Done and Mark failed (reason and optional note), plus its event history. Counters: Approved, Confirmed, Done, Failed. Done and failed matches are listed under "Finished".
+   - "Notify both sides" (approved cards only) creates two simulated messages, one per side, in that person's language (es, ca, en; else Spanish + English), with the other side's first name and phone, the place, the pickup time if set (else "to agree by phone") and a personal confirm link. Nothing is sent: the card shows them under "Messages sent (simulated, not delivered)", phones masked unless Show contacts is on. Each side's state is shown: Waiting / Confirmed / Can't make it. Notifying again replaces both links.
 2. **Public message form** (`pages/send_message.py`), public link `/send_message`
    - Mobile friendly: message text box, optional name, optional phone, Send button
    - After Send, the reply is shown on screen: normally "Thanks, a coordinator will review it"; for red messages the 112 reply (see Rules)
    - Limits: 500 characters per message, 5 messages per browser session. Errors show a clear message, never a crash.
    - The page links are hidden (`.streamlit/config.toml`), so the public page never links to the dashboard.
+3. **Public confirm page** (`pages/confirm.py`), opened from a simulated message as `/confirm?t=<token>`
+   - The token is the only key (no PIN). The page shows only that person's match summary (what, the other side's first name and phone, where, when) and two buttons: "I confirm" and "I can't make it". Each link answers once.
+   - When both sides confirm, the match moves approved -> confirmed automatically (event "Confirmed by both sides").
+   - "I can't make it" never fails the match: it flags the card ("Need/Offer can't make it") and the coordinator decides.
+   - A wrong, replaced, used link, or one whose match is no longer approved or confirmed, shows a friendly message and no data.
+   - Links use `PUBLIC_BASE_URL` (secrets or `.env`; default `http://localhost:8501`, the Streamlit Cloud URL when deployed).
 
 ## Architecture
 
@@ -55,6 +62,7 @@ no candidates -> no LLM call, show "No offer within range"
 - `puente/matcher.py` - `propose_matches(need: dict, candidate_offers: list[dict]) -> list[dict]`
 - `puente/guardrails.py` - input wrapping, schema validation, red keyword safety net, code-set flags
 - `puente/store.py` - SQLite access
+- `puente/notify.py` - simulated notifications: message texts (es, ca, en) and confirm tokens
 - `puente/tools/geocode.py` - `geocode(location_text: str) -> dict | None`
 - `prompts/` - prompt text as markdown, loaded at runtime, never hard-coded in Python
 - `data/` - seed messages and geocode cache
@@ -127,6 +135,7 @@ Validate every output against this schema. If invalid after one retry, set the m
 | items | id, message_id, type, category, what, quantity, unit, conditions, can_deliver, available_from, available_until, capacity_total, capacity_used, needs_verification, verified, status |
 | matches | id, need_item_id, offer_item_id, quantity, reason, status, created_at, approved_at, pickup_time |
 | match_events | id, match_id, from_status, to_status, reason, note, timestamp (audit trail, demo time) |
+| match_tokens | id, match_id, side (need, offer), token, language, message_text, state (waiting, confirmed, cant_make_it), active, created_at, answered_at |
 | llm_calls | id, message_id, step (extract, match, judge), model, input_tokens, output_tokens, timestamp |
 
 Status values:
@@ -192,7 +201,7 @@ Status values:
 ## Streamlit Cloud notes
 
 - The SQLite database and any runtime writes are wiped when the cloud app restarts. "Load seed messages" must rebuild everything from `data/`.
-- The API key goes in Streamlit secrets as `ANTHROPIC_API_KEY`, never in the repo. `COORDINATOR_PIN` goes there too. Locally both are read from `.env` (`puente/settings.py`).
+- The API key goes in Streamlit secrets as `ANTHROPIC_API_KEY`, never in the repo. `COORDINATOR_PIN` and `PUBLIC_BASE_URL` go there too. Locally both are read from `.env` (`puente/settings.py`).
 - SQLite runs in WAL mode with short transactions, so several people can send at once.
 - Geocoding from the public form is quick: cache first, at most 2 lookups, no retry wait. If it fails, the message is saved as `needs_follow_up`.
 

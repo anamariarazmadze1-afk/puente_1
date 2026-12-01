@@ -272,7 +272,81 @@ def main() -> None:
         check("summary waiting for location", summary["waiting_for_location"], ["w1"])
         conn.close()
 
-    total = 31 + 13 + 1 + 5 + 27
+    # 11. v1.4 simulated notifications with confirm links (fresh database, no network).
+    from puente import notify  # noqa: E402
+    with tempfile.TemporaryDirectory() as tmp:
+        conn = store.connect(Path(tmp) / "notify.db")
+        for mid, it, lang, name, ph in [("a", item("need", "water", 2), "es", "Lucía Ferrer", "600 000 101"),
+                                        ("b", item("offer", "water", 5), "en", "Elena P.", "600 000 202"),
+                                        ("c", item("need", "food", 1), "ca", "Pau", "600 000 303"),
+                                        ("d", item("offer", "food", 1), "xx", None, None)]:
+            store.save_extraction(conn, message(mid, [it]) | {"language": lang}, "test", name, ph)
+            store.set_location(conn, mid, 39.4545, -0.3860)
+        mids = {}
+        for n, o in [("a", "b"), ("c", "d")]:
+            store.save_proposals(conn, item_id(conn, n), [{"offer_item_id": item_id(conn, o), "quantity": 1,
+                                                           "reason": "t"}])
+            mids[n] = conn.execute("SELECT id FROM matches WHERE need_item_id = ?", (item_id(conn, n),)).fetchone()[0]
+
+        def raises(action) -> bool:
+            try:
+                action()
+            except ValueError:
+                return True
+            return False
+
+        check("no notify before approval", raises(lambda: notify.notify_both(conn, mids["a"], None, "http://x")), True)
+        store.approve_match(conn, mids["a"])
+        store.approve_match(conn, mids["c"])
+        sent = notify.notify_both(conn, mids["a"], "12:30", "http://x")
+        need_msg, offer_msg = sent
+        check("two messages, need side first", [n["side"] for n in sent], ["need", "offer"])
+        check("need side in Spanish with the offer's first name and phone",
+              all(w in need_msg["message_text"] for w in ("Simulacro", "Elena (600 000 202)", "12:30",
+                                                         "http://x/confirm?t=" + need_msg["token"])), True)
+        check("offer side in English", need_msg["token"] != offer_msg["token"]
+              and "Lucía (600 000 101) needs water (2 units)" in offer_msg["message_text"], True)
+        check("pickup time saved", row(conn, "matches", mids["a"])["pickup_time"], "12:30")
+        status, view = store.token_view(conn, need_msg["token"])
+        check("need token sees its own match", (status, view["side"], view["other_name"]), ("ok", "need", "Elena P."))
+
+        # One side confirms: still approved. Then both: confirmed, logged.
+        check("first confirmation recorded", store.answer_token(conn, need_msg["token"], "confirmed"), "recorded")
+        check("still approved after one side", row(conn, "matches", mids["a"])["status"], "approved")
+        check("a used token shows no data", store.token_view(conn, need_msg["token"]), ("used", {"language": "es"}))
+        check("a used token cannot answer again", store.answer_token(conn, need_msg["token"], "cant_make_it"), "used")
+        check("second confirmation completes", store.answer_token(conn, offer_msg["token"], "confirmed"),
+              "confirmed_both")
+        check("both confirmed -> Confirmed", row(conn, "matches", mids["a"])["status"], "confirmed")
+        check("event logged", store.match_history(conn, mids["a"])[-1]["note"], "Confirmed by both sides, pickup at 12:30")
+
+        # Can't make it: flag only. Unknown language: Spanish + English. Re-notify kills old links.
+        first = notify.notify_both(conn, mids["c"], None, "http://x")
+        check("unknown language gets Spanish and English", " / Puente flood drill" in first[1]["message_text"], True)
+        check("no time: agree by phone", "a acordar per telèfon" in first[0]["message_text"], True)
+        again = notify.notify_both(conn, mids["c"], None, "http://x")
+        check("old link stops working", store.answer_token(conn, first[0]["token"], "confirmed"), "invalid")
+        check("can't make it recorded", store.answer_token(conn, again[1]["token"], "cant_make_it"), "recorded")
+        check("can't make it does not fail the match", row(conn, "matches", mids["c"])["status"], "approved")
+        check("card states", [n["state"] for n in store.match_notifications(conn, mids["c"])],
+              ["waiting", "cant_make_it"])
+        check("other confirmation alone does not confirm", (store.answer_token(conn, again[0]["token"], "confirmed"),
+              row(conn, "matches", mids["c"])["status"]), ("recorded", "approved"))
+
+        # Invalid tokens; a token never shows another match; failed match closes its links.
+        check("invalid token", (store.token_view(conn, "nope"), store.answer_token(conn, "nope", "confirmed")),
+              (("invalid", None), "invalid"))
+        check("empty token", store.token_view(conn, None), ("invalid", None))
+        _, view_c = store.token_view(conn, again[0]["token"])
+        check("used token of match c has no data", view_c, {"language": "ca"})
+        third = notify.notify_both(conn, mids["c"], None, "http://x")
+        _, view_c = store.token_view(conn, third[0]["token"])
+        check("token sees only its own match", (view_c["what"], view_c["other_name"]), ("food", None))
+        store.fail_match(conn, mids["c"], "other")
+        check("links close when the match fails", store.token_view(conn, third[1]["token"]), ("invalid", None))
+        conn.close()
+
+    total = 31 + 13 + 1 + 5 + 27 + 25
     print(f"{total - len(failures)}/{total} checks pass")
     for f in failures:
         print("FAIL", f)

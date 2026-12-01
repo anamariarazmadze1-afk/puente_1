@@ -16,7 +16,7 @@ import folium
 import streamlit as st
 from streamlit_folium import st_folium
 
-from puente import matcher, seed, store
+from puente import matcher, notify, seed, store
 from puente.config import DEMO_NOW, ROOT
 from puente.settings import get_secret, load_api_key
 from puente.tools.geocode import distance_km
@@ -754,10 +754,19 @@ def all_messages_tab(conn, messages: list[dict]) -> None:
         st.rerun()
 
 
-def next_step(m: dict) -> str:
+def next_step(m: dict, sent: dict | None = None) -> str:
     if m["status"] == "confirmed":
-        return f"Pickup at {m['pickup_time']}. Mark done once it has happened."
-    return "Call both sides and agree a pickup time."
+        if m["pickup_time"]:
+            return f"Pickup at {m['pickup_time']}. Mark done once it has happened."
+        return "Both sides confirmed. Agree the time by phone, then mark done once it has happened."
+    if sent:
+        waiting = [s for s, n in sent.items() if n["state"] == "waiting"]
+        if waiting:
+            who = "both sides" if len(waiting) == 2 else f"the {waiting[0]} side"
+            return (f"Links sent (simulated). Waiting for {who} to answer; "
+                    "it moves to Confirmed when both confirm. You can still call them.")
+        return "Both sides answered. Call whoever can't make it, then notify again or mark the match failed."
+    return "Call both sides and agree a pickup time, or notify both sides with a confirm link."
 
 
 def history_text(conn, match_id: int) -> str:
@@ -765,6 +774,9 @@ def history_text(conn, match_id: int) -> str:
     for e in store.match_history(conn, match_id):
         reason = f", {store.FAIL_REASONS.get(e['reason'], e['reason'])}" if e["reason"] else ""
         note = f" ({e['note']})" if e["note"] else ""
+        if e["from_status"] == e["to_status"]:  # not a status change: a notification or a link answer
+            lines.append(f"{hhmm(e['timestamp'])} {e['note'] or ''}")
+            continue
         lines.append(f"{hhmm(e['timestamp'])} {status_word(e['from_status'])} -> {status_word(e['to_status'])}"
                      f"{reason}{note}")
     return "  \n".join(md(line) for line in lines) or "No events yet."
@@ -786,6 +798,35 @@ def run_action(action) -> None:
     st.rerun()
 
 
+SIDE_STATE = {  # each side's answer to the confirm link
+    "waiting": ("gray", "schedule", "Waiting"), "confirmed": ("green", "check_circle", "Confirmed"),
+    "cant_make_it": ("red", "event_busy", "Can't make it"),
+}
+
+
+def masked_text(text: str, numbers: list[str | None]) -> str:
+    """The simulated message as shown on the card: phone numbers masked unless Show contacts is on."""
+    for number in numbers:
+        if number:
+            text = text.replace(number, phone(number))
+    return text
+
+
+def notifications_block(m: dict, sent: list[dict]) -> None:
+    """Each side's answer, a warning when one can't make it, and the simulated messages."""
+    if not sent:
+        return
+    cant = [n["side"] for n in sent if n["state"] == "cant_make_it"]
+    for n in cant:
+        st.warning(f"{n.capitalize()} can't make it. Call them, then notify again or mark the match failed.",
+                   icon=":material/event_busy:")
+    with st.expander("Messages sent (simulated, not delivered)", icon=":material/sms:"):
+        st.caption("No SMS is sent in this demo. Each person would get their own confirm link.")
+        for n in sent:
+            st.markdown(f"<span class='puente-label'>TO {n['side'].upper()} SIDE</span>", unsafe_allow_html=True)
+            st.markdown(md(masked_text(n["message_text"], [m["need_phone"], m["offer_phone"]])))
+
+
 def active_card(conn, m: dict) -> None:
     km = distance_km((m["need_lat"], m["need_lon"]), (m["offer_lat"], m["offer_lon"]))
     status_badge = (badge("green", "event_available", "Confirmed") if m["status"] == "confirmed"
@@ -793,20 +834,34 @@ def active_card(conn, m: dict) -> None:
     with st.container(border=True, key=f"card_active_{m['id']}"):
         st.markdown(f"{status_badge} {badge('gray', 'near_me', f'{km:.1f} km')} "
                     f":gray[Match {m['id']} | approved {hhmm(m['approved_at'])}]")
+        sent = {n["side"]: n for n in store.match_notifications(conn, m["id"])}
         need_col, offer_col = st.columns(2)
         with need_col:
             side("NEED", m["need_name"], m["need_what"], m["quantity"], m["need_unit"], m["need_location"], m["need_phone"])
         with offer_col:
             side("OFFER", m["offer_name"], m["offer_what"], m["quantity"], m["offer_unit"], m["offer_location"],
                  m["offer_phone"])
-        st.info(next_step(m), icon=":material/directions_run:")
-        actions = st.columns([1.2, 1, 1], vertical_alignment="bottom")
+        for col, key in ((need_col, "need"), (offer_col, "offer")):
+            if key in sent:
+                col.markdown(badge(*SIDE_STATE[sent[key]["state"]]))
+        st.info(next_step(m, sent), icon=":material/directions_run:")
+        notifications_block(m, list(sent.values()))
+        actions = st.columns([1.1, 1, 1.3, 1], vertical_alignment="bottom")
         if m["status"] == "approved":
-            pickup = actions[0].time_input("Pickup time", value=time(12, 0), step=900, key=f"pickup_{m['id']}")
+            pickup = actions[0].time_input("Pickup time", value=None, step=900, key=f"pickup_{m['id']}")
+            pickup_text = pickup.strftime("%H:%M") if pickup else None
             if actions[1].button("Confirm", key=f"confirm_{m['id']}", type="primary", icon=":material/event_available:",
                                  use_container_width=True):
-                run_action(lambda: store.confirm_match(conn, m["id"], pickup.strftime("%H:%M")))
-        if actions[2].button("Done", key=f"done_{m['id']}", icon=":material/task_alt:", use_container_width=True,
+                if pickup_text:
+                    run_action(lambda: store.confirm_match(conn, m["id"], pickup_text))
+                else:
+                    st.error("Set a pickup time first.")
+            label_notify = "Notify again" if sent else "Notify both sides"
+            if actions[2].button(label_notify, key=f"notify_{m['id']}", icon=":material/sms:",
+                                 use_container_width=True, help="Simulated: creates both messages with confirm links. "
+                                 "Older links stop working."):
+                run_action(lambda: notify.notify_both(conn, m["id"], pickup_text))
+        if actions[3].button("Done", key=f"done_{m['id']}", icon=":material/task_alt:", use_container_width=True,
                              type="primary" if m["status"] == "confirmed" else "secondary"):
             run_action(lambda: store.complete_match(conn, m["id"]))
         with st.expander("Mark failed", icon=":material/report:"):
