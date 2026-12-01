@@ -1,0 +1,106 @@
+"""Offline test for store.approve_match / reject_match (no LLM, no network).
+
+Run:  python tests/test_store_matches.py
+"""
+
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from puente import store  # noqa: E402
+
+
+def message(mid: str, items: list[dict]) -> dict:
+    return {"message_id": mid, "language": "en", "items": items, "location_text": "Sedaví",
+            "available_from": None, "available_until": None, "urgency": "green", "urgency_reason": "test",
+            "flags": [], "follow_up_question": None, "confidence": 0.9, "status": "new"}
+
+
+def item(kind: str, what: str, qty: float) -> dict:
+    return {"type": kind, "category": "supplies", "what": what, "quantity": qty, "unit": "units",
+            "conditions": None, "can_deliver": None, "needs_verification": False}
+
+
+def item_id(conn, mid: str) -> int:
+    return conn.execute("SELECT id FROM items WHERE message_id = ?", (mid,)).fetchone()[0]
+
+
+def row(conn, table: str, rid: int) -> dict:
+    return dict(conn.execute(f"SELECT * FROM {table} WHERE id = ?", (rid,)).fetchone())
+
+
+def main() -> None:
+    failures = []
+
+    def check(name: str, got, want) -> None:
+        if got != want:
+            failures.append(f"{name}: got {got!r}, want {want!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        conn = store.connect(Path(tmp) / "test.db")
+        for mid, it in [("need_a", item("need", "water", 5)), ("need_b", item("need", "water", 1)),
+                        ("offer_1", item("offer", "water", 3)), ("offer_2", item("offer", "water", 4))]:
+            store.save_extraction(conn, message(mid, [it]), "test")
+        need_a, need_b = item_id(conn, "need_a"), item_id(conn, "need_b")
+        offer_1, offer_2 = item_id(conn, "offer_1"), item_id(conn, "offer_2")
+
+        store.save_proposals(conn, need_a, [{"offer_item_id": offer_1, "quantity": 3, "reason": "t"},
+                                            {"offer_item_id": offer_2, "quantity": 4, "reason": "t"}])
+        store.save_proposals(conn, need_b, [{"offer_item_id": offer_2, "quantity": 1, "reason": "t"}])
+        m1, m2, m3 = [r[0] for r in conn.execute("SELECT id FROM matches ORDER BY id")]
+
+        # 1. First approval: offer 1 used up, need A partly covered.
+        check("approve m1 quantity", store.approve_match(conn, m1), 3)
+        check("offer 1 used", row(conn, "items", offer_1)["capacity_used"], 3)
+        check("offer 1 status", row(conn, "items", offer_1)["status"], "full")
+        check("need A status after m1", row(conn, "items", need_a)["status"], "partly_covered")
+        check("need A message not matched yet", row(conn, "messages", "need_a")["status"], "new")
+
+        # 2. Second approval re-checks the quantity: need A has 2 left, not the proposed 4.
+        check("approve m2 quantity (re-checked)", store.approve_match(conn, m2), 2)
+        check("match m2 stored quantity", row(conn, "matches", m2)["quantity"], 2)
+        check("offer 2 used", row(conn, "items", offer_2)["capacity_used"], 2)
+        check("offer 2 status", row(conn, "items", offer_2)["status"], "active")
+        check("need A status after m2", row(conn, "items", need_a)["status"], "covered")
+        check("need A message matched", row(conn, "messages", "need_a")["status"], "matched")
+
+        # 3. Rejection changes nothing but the match.
+        store.reject_match(conn, m3)
+        check("m3 status", row(conn, "matches", m3)["status"], "rejected")
+        check("offer 2 used after reject", row(conn, "items", offer_2)["capacity_used"], 2)
+        check("need B status after reject", row(conn, "items", need_b)["status"], "active")
+
+        # 4. Approving a rejected match, or a match with nothing left, raises.
+        for name, call in [("approve rejected match raises", lambda: store.approve_match(conn, m3))]:
+            try:
+                call()
+                failures.append(f"{name}: no error")
+            except ValueError:
+                pass
+        store.save_proposals(conn, need_b, [{"offer_item_id": offer_1, "quantity": 1, "reason": "t"}])
+        m4 = conn.execute("SELECT MAX(id) FROM matches").fetchone()[0]
+        try:
+            store.approve_match(conn, m4)
+            failures.append("approve against a full offer: no error")
+        except ValueError:
+            pass
+
+        # 5. The needs board only counts what is still open: need B 1 vs offer 2's 2 left.
+        board = store.needs_board(conn)["water"]
+        check("board open need", board["open_need"], 1)
+        check("board offer left", board["offer_left"], 2)
+        check("board level", board["level"], "OK")
+        conn.close()
+
+    total = 19
+    print(f"{total - len(failures)}/{total} checks pass")
+    for f in failures:
+        print("FAIL", f)
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

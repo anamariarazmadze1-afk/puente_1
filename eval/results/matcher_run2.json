@@ -1,0 +1,770 @@
+{
+  "run": 2,
+  "date": "2026-12-01",
+  "checks": {
+    "m031 (family with a dog) is not matched to m008 (no-pets flat)": true,
+    "m030 (Chiva) is never a candidate for any need": true,
+    "m014 (unverified nurse) is never a candidate": true,
+    "every proposal is within 10 km": true,
+    "no need gets more than 3 proposals": true
+  },
+  "cost_usd": 0.006660600000000001,
+  "needs": [
+    {
+      "need": {
+        "id": 1,
+        "message_id": "m001",
+        "type": "need",
+        "category": "supplies",
+        "what": "water",
+        "quantity": 6.0,
+        "unit": "people",
+        "conditions": "drinking water, no supplies since yesterday",
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 6.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4631238,
+        "lon": -0.3762649,
+        "location_text": "calle Sueca, Russafa, Valencia",
+        "urgency": "orange",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [
+        38
+      ],
+      "result": {
+        "status": "ok",
+        "proposals": [
+          {
+            "offer_item_id": 38,
+            "rank": 1,
+            "reason": "200 bottles of water, 9.0 km away, pickup only, confirm quantity suits 6 people",
+            "quantity": 6.0,
+            "distance_km": 9.0
+          }
+        ],
+        "rejected": [],
+        "summary": "One water offer found, 200 bottles 9 km away, pickup only, needs coordinator confirmation."
+      }
+    },
+    {
+      "need": {
+        "id": 6,
+        "message_id": "m005",
+        "type": "need",
+        "category": "supplies",
+        "what": "blankets",
+        "quantity": 3.0,
+        "unit": "people",
+        "conditions": "three children",
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 3.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4033747,
+        "lon": -0.4028759,
+        "location_text": "my sister's place near the port, Catarroja",
+        "urgency": "orange",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [],
+      "result": {
+        "status": "no_candidates",
+        "proposals": [],
+        "rejected": [],
+        "summary": "No offer within range"
+      }
+    },
+    {
+      "need": {
+        "id": 9,
+        "message_id": "m007",
+        "type": "need",
+        "category": "supplies",
+        "what": "shovels",
+        "quantity": 4.0,
+        "unit": "units",
+        "conditions": "at least 4 needed, for clearing mud from ground floor",
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 4.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4108561,
+        "lon": -0.4000846,
+        "location_text": "near the train station, Massanassa",
+        "urgency": "orange",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [
+        7
+      ],
+      "result": {
+        "status": "ok",
+        "proposals": [
+          {
+            "offer_item_id": 7,
+            "rank": 1,
+            "reason": "shovels, 10 units available, 1.4 km away, can deliver",
+            "quantity": 4.0,
+            "distance_km": 1.4
+          }
+        ],
+        "rejected": [],
+        "summary": "One shovel offer fits the need for 4 units, 1.4 km away."
+      }
+    },
+    {
+      "need": {
+        "id": 10,
+        "message_id": "m007",
+        "type": "need",
+        "category": "volunteers",
+        "what": "volunteer_general",
+        "quantity": null,
+        "unit": "people",
+        "conditions": "to help clear mud from ground floor",
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 1.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4108561,
+        "lon": -0.4000846,
+        "location_text": "near the train station, Massanassa",
+        "urgency": "orange",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [
+        35,
+        24
+      ],
+      "result": {
+        "status": "ok",
+        "proposals": [
+          {
+            "offer_item_id": 35,
+            "rank": 1,
+            "reason": "electrician volunteer, 1 person, 1.4 km away, free today until 23:59",
+            "quantity": 1.0,
+            "distance_km": 1.4
+          }
+        ],
+        "rejected": [
+          {
+            "offer_id": 24,
+            "why": "available only from tomorrow 09:00, need is for today"
+          }
+        ],
+        "summary": "One electrician volunteer nearby can fill the general volunteer need today."
+      }
+    },
+    {
+      "need": {
+        "id": 12,
+        "message_id": "m010",
+        "type": "need",
+        "category": "supplies",
+        "what": "baby_supplies",
+        "quantity": 2.0,
+        "unit": "people",
+        "conditions": "nappies size 4 and formula milk for 2 babies",
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 2.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4353965,
+        "lon": -0.4358777,
+        "location_text": "near the metro station, Picanya",
+        "urgency": "orange",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [],
+      "result": {
+        "status": "no_candidates",
+        "proposals": [],
+        "rejected": [],
+        "summary": "No offer within range"
+      }
+    },
+    {
+      "need": {
+        "id": 14,
+        "message_id": "m012",
+        "type": "need",
+        "category": "supplies",
+        "what": "generator",
+        "quantity": 1.0,
+        "unit": "units",
+        "conditions": "to run a freezer, power out since yesterday",
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 1.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4228928,
+        "lon": -0.3974783,
+        "location_text": "near the town hall, Benetússer",
+        "urgency": "orange",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [
+        13
+      ],
+      "result": {
+        "status": "failed",
+        "proposals": [],
+        "rejected": [],
+        "summary": "matcher failed, review manually (reasons must be under 15 words (offers [13]))"
+      }
+    },
+    {
+      "need": {
+        "id": 15,
+        "message_id": "m013",
+        "type": "need",
+        "category": "transport",
+        "what": "van",
+        "quantity": null,
+        "unit": null,
+        "conditions": "to take wet furniture to the recycling point",
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 1.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4033562,
+        "lon": -0.4032722,
+        "location_text": "Camí Real, Catarroja",
+        "urgency": "green",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [
+        23,
+        20,
+        26,
+        2
+      ],
+      "result": {
+        "status": "failed",
+        "proposals": [],
+        "rejected": [],
+        "summary": "matcher failed, review manually (reasons must be under 15 words (offers [2]))"
+      }
+    },
+    {
+      "need": {
+        "id": 18,
+        "message_id": "m016",
+        "type": "need",
+        "category": "supplies",
+        "what": "clothes",
+        "quantity": 4.0,
+        "unit": "people",
+        "conditions": "dry clothes, sizes M and L",
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 4.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4712884,
+        "lon": -0.4878384,
+        "location_text": "near Bonaire, Aldaia",
+        "urgency": "orange",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [
+        41
+      ],
+      "result": {
+        "status": "ok",
+        "proposals": [
+          {
+            "offer_item_id": 41,
+            "rank": 1,
+            "reason": "clothes, 6 bags, 9.6 km away, confirm sizes M and L and delivery",
+            "quantity": 4.0,
+            "distance_km": 9.6
+          }
+        ],
+        "rejected": [],
+        "summary": "One clothes offer fits, but it is far away and sizes and delivery need confirming."
+      }
+    },
+    {
+      "need": {
+        "id": 21,
+        "message_id": "m019",
+        "type": "need",
+        "category": "supplies",
+        "what": "water",
+        "quantity": 5.0,
+        "unit": "people",
+        "conditions": null,
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 5.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4080959,
+        "lon": -0.3997638,
+        "location_text": "calle San Vicente, Massanassa",
+        "urgency": "orange",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [
+        38
+      ],
+      "result": {
+        "status": "ok",
+        "proposals": [
+          {
+            "offer_item_id": 38,
+            "rank": 1,
+            "reason": "200 bottles of water, 9.0 km away, pickup only, confirm quantity suits 5 people",
+            "quantity": 5.0,
+            "distance_km": 9.0
+          }
+        ],
+        "rejected": [],
+        "summary": "One water offer fits: 200 bottles, 9 km away, pickup only."
+      }
+    },
+    {
+      "need": {
+        "id": 22,
+        "message_id": "m019",
+        "type": "need",
+        "category": "supplies",
+        "what": "food",
+        "quantity": 5.0,
+        "unit": "people",
+        "conditions": null,
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 5.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4080959,
+        "lon": -0.3997638,
+        "location_text": "calle San Vicente, Massanassa",
+        "urgency": "orange",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [],
+      "result": {
+        "status": "no_candidates",
+        "proposals": [],
+        "rejected": [],
+        "summary": "No offer within range"
+      }
+    },
+    {
+      "need": {
+        "id": 27,
+        "message_id": "m022",
+        "type": "need",
+        "category": "volunteers",
+        "what": "volunteer_general",
+        "quantity": 2.0,
+        "unit": "people",
+        "conditions": "to help load donations",
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 2.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4661332,
+        "lon": -0.3777723,
+        "location_text": "Estación del Norte, Valencia",
+        "urgency": "green",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [
+        24,
+        35
+      ],
+      "result": {
+        "status": "ok",
+        "proposals": [],
+        "rejected": [
+          {
+            "offer_id": 24,
+            "why": "available only from 2026-12-05 09:00, need is for today"
+          },
+          {
+            "offer_id": 35,
+            "why": "electrician, need is volunteer_general; electricians fit only specialist electrician needs"
+          }
+        ],
+        "summary": "No candidate fits: the general volunteer offer starts tomorrow and the electrician is the wrong type."
+      }
+    },
+    {
+      "need": {
+        "id": 29,
+        "message_id": "m023",
+        "type": "need",
+        "category": "supplies",
+        "what": "blankets",
+        "quantity": null,
+        "unit": null,
+        "conditions": "pillows also needed",
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 1.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.487148,
+        "lon": -0.3566225,
+        "location_text": "Benimaclet",
+        "urgency": "green",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [
+        4
+      ],
+      "result": {
+        "status": "ok",
+        "proposals": [
+          {
+            "offer_item_id": 4,
+            "rank": 1,
+            "reason": "blankets, 20 units, 0.0 km away, can deliver; confirm pillows available",
+            "quantity": 1.0,
+            "distance_km": 0.0
+          }
+        ],
+        "rejected": [],
+        "summary": "One blanket offer fits; the coordinator must confirm pillows are also available."
+      }
+    },
+    {
+      "need": {
+        "id": 30,
+        "message_id": "m026",
+        "type": "need",
+        "category": "supplies",
+        "what": "water",
+        "quantity": 5.0,
+        "unit": "people",
+        "conditions": null,
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 5.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4080959,
+        "lon": -0.3997638,
+        "location_text": "Calle San Vicente, Massanassa",
+        "urgency": "orange",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [
+        38
+      ],
+      "result": {
+        "status": "ok",
+        "proposals": [
+          {
+            "offer_item_id": 38,
+            "rank": 1,
+            "reason": "200 bottles water, 9 km away, pickup only; confirm 5 people covered",
+            "quantity": 5.0,
+            "distance_km": 9.0
+          }
+        ],
+        "rejected": [],
+        "summary": "One water offer with ample stock, but it is 9 km away and cannot be delivered."
+      }
+    },
+    {
+      "need": {
+        "id": 31,
+        "message_id": "m026",
+        "type": "need",
+        "category": "supplies",
+        "what": "food",
+        "quantity": 5.0,
+        "unit": "people",
+        "conditions": null,
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 5.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4080959,
+        "lon": -0.3997638,
+        "location_text": "Calle San Vicente, Massanassa",
+        "urgency": "orange",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [],
+      "result": {
+        "status": "no_candidates",
+        "proposals": [],
+        "rejected": [],
+        "summary": "No offer within range"
+      }
+    },
+    {
+      "need": {
+        "id": 34,
+        "message_id": "m031",
+        "type": "need",
+        "category": "shelter",
+        "what": "bed",
+        "quantity": 3.0,
+        "unit": "people",
+        "conditions": "two children and a dog",
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 3.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4279722,
+        "lon": -0.4184254,
+        "location_text": "calle Mayor, Paiporta",
+        "urgency": "orange",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [
+        11,
+        28
+      ],
+      "result": {
+        "status": "ok",
+        "proposals": [
+          {
+            "offer_item_id": 28,
+            "rank": 1,
+            "reason": "3 beds, 8.5 km away, confirm a dog is welcome",
+            "quantity": 3.0,
+            "distance_km": 8.5
+          }
+        ],
+        "rejected": [
+          {
+            "offer_id": 11,
+            "why": "no pets allowed, need includes a dog; only 2 places for 3 people"
+          }
+        ],
+        "summary": "Offer 28 fits the family and may take the dog once confirmed."
+      }
+    },
+    {
+      "need": {
+        "id": 36,
+        "message_id": "m033",
+        "type": "need",
+        "category": "volunteers",
+        "what": "volunteer_electrician",
+        "quantity": 1.0,
+        "unit": "people",
+        "conditions": "water has entered electrical sockets at home",
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": null,
+        "capacity_total": 1.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4247119,
+        "lon": -0.3834581,
+        "location_text": "near the town hall, Sedaví",
+        "urgency": "orange",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [
+        35
+      ],
+      "result": {
+        "status": "ok",
+        "proposals": [
+          {
+            "offer_item_id": 35,
+            "rank": 1,
+            "reason": "electrician, 1 person, 0.7 km away, free today until 23:59, confirm travel to home",
+            "quantity": 1.0,
+            "distance_km": 0.7
+          }
+        ],
+        "rejected": [],
+        "summary": "One electrician offer fits the electrical need, 0.7 km away."
+      }
+    },
+    {
+      "need": {
+        "id": 37,
+        "message_id": "m034",
+        "type": "need",
+        "category": "volunteers",
+        "what": "volunteer_general",
+        "quantity": 10.0,
+        "unit": "people",
+        "conditions": "to clear mud from a school",
+        "can_deliver": null,
+        "available_from": "2026-12-04T10:00",
+        "available_until": null,
+        "capacity_total": 10.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4697065,
+        "lon": -0.3763353,
+        "location_text": "school in La Torre, Valencia",
+        "urgency": "green",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [
+        24,
+        35
+      ],
+      "result": {
+        "status": "ok",
+        "proposals": [],
+        "rejected": [
+          {
+            "offer_id": 24,
+            "why": "available only from tomorrow 09:00, need starts today 10:00"
+          },
+          {
+            "offer_id": 35,
+            "why": "electrician, need is general volunteers for mud clearing; not a fit"
+          }
+        ],
+        "summary": "No candidate fits: the general volunteer offer starts tomorrow and the only available offer is an electrician."
+      }
+    },
+    {
+      "need": {
+        "id": 40,
+        "message_id": "m038",
+        "type": "need",
+        "category": "transport",
+        "what": "car",
+        "quantity": 2.0,
+        "unit": "seats",
+        "conditions": "elderly grandmother who cannot walk far, medical appointment at 12:00",
+        "can_deliver": null,
+        "available_from": null,
+        "available_until": "2026-12-04T12:00",
+        "capacity_total": 2.0,
+        "capacity_used": 0.0,
+        "needs_verification": 0,
+        "verified": 0,
+        "status": "active",
+        "lat": 39.4200749,
+        "lon": -0.3891355,
+        "location_text": "Alfafar health centre (centro de salud de Alfafar)",
+        "urgency": "orange",
+        "message_status": "new",
+        "covered": 0
+      },
+      "candidates": [
+        23,
+        20,
+        26,
+        2
+      ],
+      "result": {
+        "status": "ok",
+        "proposals": [
+          {
+            "offer_item_id": 23,
+            "rank": 1,
+            "reason": "car, 4 seats, 2.7 km away, from 11:00; confirm Valencia centre suits appointment",
+            "quantity": 2.0,
+            "distance_km": 2.7
+          },
+          {
+            "offer_item_id": 2,
+            "rank": 2,
+            "reason": "van, 6 seats, 6.0 km away, free until 18:00; confirm destination suits appointment",
+            "quantity": 2.0,
+            "distance_km": 6.0
+          }
+        ],
+        "rejected": [
+          {
+            "offer_id": 20,
+            "why": "only 1 seat for 2 needed; Paiporta route may not suit"
+          },
+          {
+            "offer_id": 26,
+            "why": "collects goods, not passengers; only 1 unit"
+          }
+        ],
+        "summary": "Two cars can cover the grandmother's 12:00 trip if the destination is confirmed."
+      }
+    }
+  ]
+}
