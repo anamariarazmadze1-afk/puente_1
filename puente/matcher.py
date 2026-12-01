@@ -154,9 +154,14 @@ def _validate(ranking: _Ranking, candidate_ids: set[int]) -> None:
     unknown = set(ids) - candidate_ids
     if unknown:
         raise ValueError(f"offer ids not in the candidates: {sorted(unknown)}")
-    long = [m.offer_id for m in ranking.matches if len(m.reason.split()) > MAX_REASON_WORDS]
-    if long:
-        raise ValueError(f"reasons must be under 15 words (offers {long})")
+
+
+def _shorten(reason: str) -> str:
+    """Keep reasons under 15 words. A long reason is cut, never a reason to drop the match."""
+    words = reason.split()
+    if len(words) <= MAX_REASON_WORDS:
+        return reason
+    return " ".join(words[:MAX_REASON_WORDS]).rstrip(",;:") + "…"
 
 
 def rank(need: dict, candidates: list[dict]) -> dict:
@@ -203,7 +208,7 @@ def rank(need: dict, candidates: list[dict]) -> dict:
             ]
             continue
         proposals = [{
-            "offer_item_id": pick.offer_id, "rank": i + 1, "reason": pick.reason,
+            "offer_item_id": pick.offer_id, "rank": i + 1, "reason": _shorten(pick.reason),
             "quantity": min(_open_quantity(need), _remaining(by_id[pick.offer_id])),
             "distance_km": by_id[pick.offer_id]["distance_km"],
         } for i, pick in enumerate(ranking.matches)]
