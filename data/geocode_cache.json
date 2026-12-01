@@ -1,1 +1,230 @@
-{}
+{
+ "Aldaia, Spain": {
+  "display_name": "Aldaia, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46960, España",
+  "lat": 39.4600981,
+  "lon": -0.4805803
+ },
+ "Aldaia, Valencia, Spain": {
+  "display_name": "Aldaia, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46960, España",
+  "lat": 39.4600981,
+  "lon": -0.4805803
+ },
+ "Alfafar health centre (centro de salud de Alfafar), Spain": null,
+ "Alfafar, Spain": {
+  "display_name": "Alfafar, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46910, España",
+  "lat": 39.4200749,
+  "lon": -0.3891355
+ },
+ "Alfafar, Valencia, Spain": {
+  "display_name": "Alfafar, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46910, España",
+  "lat": 39.4200749,
+  "lon": -0.3891355
+ },
+ "Alfafar/Sedaví area, Spain": null,
+ "Avenida del Puerto, Valencia, Spain": {
+  "display_name": "Avinguda del Port, el Grau, Poblats Marítims, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46024, España",
+  "lat": 39.4601468,
+  "lon": -0.3332712
+ },
+ "Benetússer, Spain": {
+  "display_name": "Benetússer, l'Horta Sud, València / Valencia, Comunitat Valenciana, España",
+  "lat": 39.4228928,
+  "lon": -0.3974783
+ },
+ "Benetússer, Valencia, Spain": {
+  "display_name": "Benetússer, l'Horta Sud, València / Valencia, Comunitat Valenciana, España",
+  "lat": 39.4228928,
+  "lon": -0.3974783
+ },
+ "Benimaclet, Valencia, Spain": {
+  "display_name": "Benimaclet, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46020, España",
+  "lat": 39.487148,
+  "lon": -0.3566225
+ },
+ "Blasco Ibáñez, Valencia, Spain": {
+  "display_name": "Blasco Ibáñez, Avinguda de Blasco Ibáñez, Ciutat Jardí, Algirós, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46022, España",
+  "lat": 39.4733029,
+  "lon": -0.3473056
+ },
+ "Bonaire, Aldaia, Spain": {
+  "display_name": "Centro Comercial Bonaire, Autovía del Este / Autovia de l'Est, Ciutat Mudeco, Aldaia, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46960, España",
+  "lat": 39.4712884,
+  "lon": -0.4878384
+ },
+ "Calle San Vicente, Massanassa, Spain": {
+  "display_name": "Carrer de Sant Vicent, Massanassa, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46470, España",
+  "lat": 39.4080959,
+  "lon": -0.3997638
+ },
+ "Camí Real, Catarroja, Spain": {
+  "display_name": "Camí Reial, Catarroja, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46470, España",
+  "lat": 39.4033562,
+  "lon": -0.4032722
+ },
+ "Catarroja, Spain": {
+  "display_name": "Catarroja, l'Horta Sud, València / Valencia, Comunitat Valenciana, España",
+  "lat": 39.4033747,
+  "lon": -0.4028759
+ },
+ "Catarroja, Valencia, Spain": {
+  "display_name": "Catarroja, l'Horta Sud, València / Valencia, Comunitat Valenciana, España",
+  "lat": 39.4033747,
+  "lon": -0.4028759
+ },
+ "Chiva, Spain": {
+  "display_name": "Chiva, La Hoya de Buñol, València / Valencia, Comunitat Valenciana, 46370, España",
+  "lat": 39.4726098,
+  "lon": -0.7178348
+ },
+ "Chiva, Valencia, Spain": {
+  "display_name": "Chiva, La Hoya de Buñol, València / Valencia, Comunitat Valenciana, 46370, España",
+  "lat": 39.4726098,
+  "lon": -0.7178348
+ },
+ "Ciutat de les Arts area, Valencia, Spain": null,
+ "Estación del Norte, Valencia, Spain": {
+  "display_name": "Estació del Nord, 24, Carrer de Xàtiva, Russafa, l'Eixample, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46007, España",
+  "lat": 39.4661332,
+  "lon": -0.3777723
+ },
+ "Massanassa, Spain": {
+  "display_name": "Massanassa, l'Horta Sud, València / Valencia, Comunitat Valenciana, España",
+  "lat": 39.4108561,
+  "lon": -0.4000846
+ },
+ "Massanassa, Valencia, Spain": {
+  "display_name": "Massanassa, l'Horta Sud, València / Valencia, Comunitat Valenciana, España",
+  "lat": 39.4108561,
+  "lon": -0.4000846
+ },
+ "Mercado Central, Valencia, Spain": {
+  "display_name": "Mercat Central, Plaça de la Ciutat de Bruges, Ciutat Vella, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46001, España",
+  "lat": 39.4734917,
+  "lon": -0.3789053
+ },
+ "Mercat de Russafa, Valencia, Spain": {
+  "display_name": "Mercat de Russafa, 30, Plaça del Baró de Cortés, Russafa, l'Eixample, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46006, España",
+  "lat": 39.4620398,
+  "lon": -0.3713926
+ },
+ "Paiporta, Spain": {
+  "display_name": "Paiporta, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46200, España",
+  "lat": 39.4279722,
+  "lon": -0.4184254
+ },
+ "Paiporta, Valencia, Spain": {
+  "display_name": "Paiporta, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46200, España",
+  "lat": 39.4279722,
+  "lon": -0.4184254
+ },
+ "Picanya, Spain": {
+  "display_name": "Picanya, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46210, España",
+  "lat": 39.4353965,
+  "lon": -0.4358777
+ },
+ "Picanya, Valencia, Spain": {
+  "display_name": "Picanya, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46210, España",
+  "lat": 39.4353965,
+  "lon": -0.4358777
+ },
+ "Picanya, prop de la plaça, Spain": null,
+ "Russafa, Valencia, Spain": {
+  "display_name": "Russafa, l'Eixample, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46006, España",
+  "lat": 39.462278,
+  "lon": -0.3720713
+ },
+ "Ruzafa, Valencia, Spain": {
+  "display_name": "Russafa, l'Eixample, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46006, España",
+  "lat": 39.462278,
+  "lon": -0.3720713
+ },
+ "Sedaví, Spain": {
+  "display_name": "Sedaví, l'Horta Sud, València / Valencia, Comunitat Valenciana, España",
+  "lat": 39.4247119,
+  "lon": -0.3834581
+ },
+ "Sedaví, Valencia, Spain": {
+  "display_name": "Sedaví, l'Horta Sud, València / Valencia, Comunitat Valenciana, España",
+  "lat": 39.4247119,
+  "lon": -0.3834581
+ },
+ "Utiel, Spain": {
+  "display_name": "Utiel, La Plana de Utiel-Requena, València / Valencia, Comunitat Valenciana, España",
+  "lat": 39.5680797,
+  "lon": -1.2051604
+ },
+ "Utiel, Valencia, Spain": {
+  "display_name": "Utiel, La Plana de Utiel-Requena, València / Valencia, Comunitat Valenciana, España",
+  "lat": 39.5680797,
+  "lon": -1.2051604
+ },
+ "Valencia city, Spain": {
+  "display_name": "Decathlon City Valencia, Carrer de Ciril Amorós, el Pla del Remei, l'Eixample, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46004, España",
+  "lat": 39.4686121,
+  "lon": -0.3681312
+ },
+ "Valencia, Spain": {
+  "display_name": "València, Comarca de València, València / Valencia, Comunitat Valenciana, España",
+  "lat": 39.4697065,
+  "lon": -0.3763353
+ },
+ "Valencia, Valencia, Spain": {
+  "display_name": "València, Comarca de València, València / Valencia, Comunitat Valenciana, España",
+  "lat": 39.4697065,
+  "lon": -0.3763353
+ },
+ "almacén en Aldaia, Spain": null,
+ "around Picanya, Spain": null,
+ "barrio Orba, Alfafar, Spain": null,
+ "calle Mayor, Paiporta, Spain": null,
+ "calle San Vicente, Massanassa, Spain": {
+  "display_name": "Carrer de Sant Vicent, Massanassa, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46470, España",
+  "lat": 39.4080959,
+  "lon": -0.3997638
+ },
+ "calle Sueca, Russafa, Valencia, Spain": {
+  "display_name": "Carrer de Sueca, Russafa, l'Eixample, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46006, España",
+  "lat": 39.4631238,
+  "lon": -0.3762649
+ },
+ "cerca del polideportivo, Sedaví, Spain": null,
+ "escala, Picanya, prop de la plaça, Spain": null,
+ "escala, near the square, Picanya, Spain": null,
+ "la plaça, Valencia, Spain": {
+  "display_name": "Plaça Major, Borriana / Burriana, la Plana Baixa, Castelló / Castellón, Comunitat Valenciana, España",
+  "lat": 39.8898636,
+  "lon": -0.0838116
+ },
+ "my sister's place near the port, Catarroja, Spain": null,
+ "near Bonaire, Aldaia, Spain": null,
+ "near the bridge, Paiporta, Spain": null,
+ "near the church, Massanassa, Spain": null,
+ "near the metro station, Picanya, Spain": null,
+ "near the polideportivo, Sedaví, Spain": null,
+ "near the square, Picanya, Spain": null,
+ "near the town hall, Benetússer, Spain": null,
+ "near the town hall, Sedaví, Spain": null,
+ "near the train station, Massanassa, Spain": null,
+ "next to Mercat de Russafa, Valencia, Spain": null,
+ "plaza del ayuntamiento, Valencia, Spain": {
+  "display_name": "Plaça de l'Ajuntament, Ciutat Vella, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46002, España",
+  "lat": 39.4706473,
+  "lon": -0.3768264
+ },
+ "polideportivo, Sedaví, Spain": null,
+ "rotonda en Alfafar, Spain": null,
+ "rotonda in Alfafar, Spain": null,
+ "school in La Torre, Valencia, Spain": {
+  "display_name": "Col·legi d'Educació Infantil i Primària Alberto Selma, 1, Carrer Serra d'Irta, Santa Magdalena de Pulpis, el Baix Maestrat, Castelló / Castellón, Comunitat Valenciana, 12597, España",
+  "lat": 40.3574509,
+  "lon": 0.3056234
+ },
+ "the bridge, Paiporta, Spain": null,
+ "the church, Massanassa, Spain": null,
+ "the metro station, Picanya, Spain": null,
+ "the polideportivo, Sedaví, Spain": null,
+ "the square, Picanya, Spain": null,
+ "the town hall, Benetússer, Spain": null,
+ "the town hall, Sedaví, Spain": null,
+ "the train station, Massanassa, Spain": null
+}

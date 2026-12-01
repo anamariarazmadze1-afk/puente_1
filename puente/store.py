@@ -1,11 +1,22 @@
-"""SQLite access: schema, saving extractions, the needs board and LLM call logging (AGENTS.md, Data model)."""
+"""SQLite access: schema, extractions, locations, the needs board, matches and LLM call logging.
+
+See AGENTS.md (Data model; Quantities and the needs board; Matching logic).
+"""
 
 import json
 import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-from puente.config import DB_PATH
+from puente.config import DB_PATH, DEMO_NOW
+
+# Item columns joined with their message's location and state, used by the matcher.
+_ITEM_WITH_MESSAGE = """
+    SELECT i.*, m.lat, m.lon, m.location_text, m.urgency, m.status AS message_status,
+           COALESCE((SELECT SUM(x.quantity) FROM matches x
+                     WHERE x.need_item_id = i.id AND x.status = 'approved'), 0) AS covered
+    FROM items i JOIN messages m ON m.id = i.message_id
+"""
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages (
@@ -117,6 +128,101 @@ def needs_board(conn: sqlite3.Connection) -> dict[str, dict]:
         else:
             entry["level"] = "OK"
     return totals
+
+
+def set_location(conn: sqlite3.Connection, message_id: str, lat: float | None, lon: float | None) -> None:
+    """Store a message's coordinates after geocoding. Items share their message's location."""
+    with conn:
+        conn.execute("UPDATE messages SET lat = ?, lon = ? WHERE id = ?", (lat, lon, message_id))
+
+
+def open_needs(conn: sqlite3.Connection) -> list[dict]:
+    """Needs that can be matched: still open, located, and not from red, declined or review messages."""
+    rows = conn.execute(
+        _ITEM_WITH_MESSAGE + """
+        WHERE i.type = 'need' AND i.status IN ('active', 'partly_covered')
+          AND m.urgency != 'red' AND m.status NOT IN ('declined', 'needs_review')
+          AND m.lat IS NOT NULL
+        ORDER BY i.message_id, i.id"""
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def open_offers(conn: sqlite3.Connection) -> list[dict]:
+    """Offers with capacity left, from messages that may be matched (not red, declined or under review).
+
+    The matcher applies the remaining filters (compatible item, time, verification, distance).
+    """
+    rows = conn.execute(
+        _ITEM_WITH_MESSAGE + """
+        WHERE i.type = 'offer' AND i.status = 'active' AND i.capacity_used < i.capacity_total
+          AND m.urgency != 'red' AND m.status NOT IN ('declined', 'needs_review')"""
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def alert_offers(conn: sqlite3.Connection, message_id: str) -> list[dict]:
+    """Offers stored with a red message: shown in its alert card, never sent to the matcher (rule 2)."""
+    rows = conn.execute(
+        "SELECT i.* FROM items i JOIN messages m ON m.id = i.message_id"
+        " WHERE i.message_id = ? AND i.type = 'offer' AND m.urgency = 'red'", (message_id,)
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def save_proposals(conn: sqlite3.Connection, need_item_id: int, proposals: list[dict]) -> None:
+    """Replace a need's proposed matches with new ones (approved and rejected matches are kept).
+
+    Each proposal: {"offer_item_id", "quantity", "reason"}.
+    """
+    with conn:
+        conn.execute("DELETE FROM matches WHERE need_item_id = ? AND status = 'proposed'", (need_item_id,))
+        conn.executemany(
+            "INSERT INTO matches (need_item_id, offer_item_id, quantity, reason, status, created_at)"
+            " VALUES (?, ?, ?, ?, 'proposed', ?)",
+            [(need_item_id, p["offer_item_id"], p["quantity"], p["reason"],
+              DEMO_NOW.isoformat(timespec="minutes")) for p in proposals],
+        )
+
+
+def approve_match(conn: sqlite3.Connection, match_id: int) -> float:
+    """Approve a proposed match and update capacities and statuses. Returns the quantity matched.
+
+    The quantity is re-checked now: the smaller of the need's open quantity and the offer's
+    remaining capacity. The offer becomes `full` when used up; the need becomes `partly_covered`
+    or `covered`, and its message `matched` once all its needs are covered.
+    Raises ValueError if the match is not proposed or nothing is left to match.
+    """
+    match = conn.execute("SELECT * FROM matches WHERE id = ?", (match_id,)).fetchone()
+    if match is None or match["status"] != "proposed":
+        raise ValueError(f"match {match_id} is not a proposed match")
+    need = dict(conn.execute(_ITEM_WITH_MESSAGE + " WHERE i.id = ?", (match["need_item_id"],)).fetchone())
+    offer = dict(conn.execute("SELECT * FROM items WHERE id = ?", (match["offer_item_id"],)).fetchone())
+    quantity = min(need["capacity_total"] - need["covered"], offer["capacity_total"] - offer["capacity_used"])
+    if quantity <= 0:
+        raise ValueError(f"match {match_id}: nothing left to match")
+
+    used = offer["capacity_used"] + quantity
+    covered = need["covered"] + quantity
+    with conn:
+        conn.execute("UPDATE matches SET status = 'approved', quantity = ?, approved_at = ? WHERE id = ?",
+                     (quantity, DEMO_NOW.isoformat(timespec="minutes"), match_id))
+        conn.execute("UPDATE items SET capacity_used = ?, status = ? WHERE id = ?",
+                     (used, "full" if used >= offer["capacity_total"] else "active", offer["id"]))
+        conn.execute("UPDATE items SET status = ? WHERE id = ?",
+                     ("covered" if covered >= need["capacity_total"] else "partly_covered", need["id"]))
+        still_open = conn.execute(
+            "SELECT COUNT(*) FROM items WHERE message_id = ? AND type = 'need' AND status != 'covered'",
+            (need["message_id"],)).fetchone()[0]
+        if still_open == 0:
+            conn.execute("UPDATE messages SET status = 'matched' WHERE id = ?", (need["message_id"],))
+    return quantity
+
+
+def reject_match(conn: sqlite3.Connection, match_id: int) -> None:
+    """Mark a proposed match as rejected. Capacities do not change."""
+    with conn:
+        conn.execute("UPDATE matches SET status = 'rejected' WHERE id = ? AND status = 'proposed'", (match_id,))
 
 
 def log_llm_call(

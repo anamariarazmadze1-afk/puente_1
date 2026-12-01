@@ -1,1 +1,219 @@
-"""Propose matches between offers and needs for coordinator approval."""
+"""Propose matches between one need and nearby offers for coordinator approval (AGENTS.md, Matching logic).
+
+Two steps:
+1. candidate_offers(need, offers): code filter (compatible item, open, not expired, verified,
+   located, within MATCH_RADIUS_KM), closest MAX_CANDIDATES first.
+2. propose_matches(need, candidates): the LLM ranks up to 3, rejects any that break a condition
+   and writes a short reason. The quantity is computed in code, never by the model.
+"""
+
+import json
+from datetime import datetime
+from functools import lru_cache
+
+import anthropic
+from dotenv import load_dotenv
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from puente import guardrails, store
+from puente.config import (
+    DEMO_NOW, LLM_EFFORT, MATCH_RADIUS_KM, MATCHER_MODEL, MAX_CANDIDATES, PROMPTS_DIR, ROOT,
+)
+from puente.tools.geocode import distance_km
+
+load_dotenv(ROOT / ".env")
+
+MAX_PROPOSALS = 3
+MAX_REASON_WORDS = 14  # "under 15 words"
+_TRANSPORT_SWAP = {"van", "car"}
+_SPECIALISTS = {"volunteer_medical", "volunteer_electrician"}
+
+
+# --- Step 1: code filter ---
+
+def compatible(need: dict, offer: dict) -> bool:
+    """Is this offer the right kind of thing for this need? (AGENTS.md, Compatible `what`)"""
+    nw, ow = need["what"], offer["what"]
+    if nw == "other" or ow == "other":
+        return need["category"] == offer["category"]  # the LLM decides if it fits
+    if nw == ow:
+        return True
+    if nw in _TRANSPORT_SWAP and ow in _TRANSPORT_SWAP:
+        return True
+    if nw == "volunteer_general" and offer["category"] == "volunteers":
+        return True
+    return False  # includes specialist needs, which need the exact type
+
+
+def _expired(offer: dict) -> bool:
+    until = offer.get("available_until")
+    return bool(until) and datetime.fromisoformat(until) < DEMO_NOW
+
+
+def candidate_offers(need: dict, offers: list[dict]) -> list[dict]:
+    """Filter `offers` (from store.open_offers) for one need; closest MAX_CANDIDATES, with distance_km."""
+    if need.get("lat") is None:
+        return []
+    kept = []
+    for offer in offers:
+        if offer["type"] != "offer" or offer["message_id"] == need["message_id"]:
+            continue
+        if not compatible(need, offer) or _expired(offer):
+            continue
+        if offer["needs_verification"] and not offer["verified"]:
+            continue  # rule 5: unverified medical/care skills are never proposed
+        if offer.get("lat") is None:
+            continue
+        km = distance_km((need["lat"], need["lon"]), (offer["lat"], offer["lon"]))
+        if km <= MATCH_RADIUS_KM:
+            kept.append({**offer, "distance_km": round(km, 1)})
+    kept.sort(key=lambda o: o["distance_km"])
+    return kept[:MAX_CANDIDATES]
+
+
+# --- Step 2: LLM ranking ---
+
+class _Pick(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    offer_id: int
+    reason: str
+
+
+class _Reject(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    offer_id: int
+    why: str
+
+
+class _Ranking(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    matches: list[_Pick]
+    rejected: list[_Reject]
+    summary: str
+
+
+_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "matches": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"offer_id": {"type": "integer"}, "reason": {"type": "string"}},
+            "required": ["offer_id", "reason"], "additionalProperties": False}},
+        "rejected": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"offer_id": {"type": "integer"}, "why": {"type": "string"}},
+            "required": ["offer_id", "why"], "additionalProperties": False}},
+        "summary": {"type": "string"},
+    },
+    "required": ["matches", "rejected", "summary"],
+    "additionalProperties": False,
+}
+
+
+@lru_cache(maxsize=1)
+def _system_prompt() -> str:
+    text = (PROMPTS_DIR / "matcher.md").read_text(encoding="utf-8")
+    return text.replace("{{DEMO_NOW}}", DEMO_NOW.isoformat(timespec="minutes"))
+
+
+@lru_cache(maxsize=1)
+def _client() -> anthropic.Anthropic:
+    return anthropic.Anthropic()
+
+
+def _open_quantity(need: dict) -> float:
+    return need["capacity_total"] - need.get("covered", 0)
+
+
+def _remaining(offer: dict) -> float:
+    return offer["capacity_total"] - offer["capacity_used"]
+
+
+def _need_view(need: dict) -> dict:
+    """What the model sees about the need: no names, phone numbers or exact addresses (rule 8)."""
+    return {"what": need["what"], "category": need["category"], "quantity_needed": _open_quantity(need),
+            "unit": need["unit"], "conditions": need["conditions"],
+            "available_from": need["available_from"], "available_until": need["available_until"]}
+
+
+def _offer_view(offer: dict) -> dict:
+    return {"offer_id": offer["id"], "what": offer["what"], "remaining": _remaining(offer),
+            "unit": offer["unit"], "conditions": offer["conditions"],
+            "can_deliver": None if offer["can_deliver"] is None else bool(offer["can_deliver"]),
+            "available_from": offer["available_from"], "available_until": offer["available_until"],
+            "distance_km": offer["distance_km"]}
+
+
+def _validate(ranking: _Ranking, candidate_ids: set[int]) -> None:
+    """Raise ValueError if the ranking breaks the rules the schema cannot express."""
+    ids = [m.offer_id for m in ranking.matches]
+    if len(ids) > MAX_PROPOSALS:
+        raise ValueError(f"more than {MAX_PROPOSALS} matches")
+    if len(set(ids)) != len(ids):
+        raise ValueError("the same offer appears twice")
+    unknown = set(ids) - candidate_ids
+    if unknown:
+        raise ValueError(f"offer ids not in the candidates: {sorted(unknown)}")
+    long = [m.offer_id for m in ranking.matches if len(m.reason.split()) > MAX_REASON_WORDS]
+    if long:
+        raise ValueError(f"reasons must be under 15 words (offers {long})")
+
+
+def rank(need: dict, candidates: list[dict]) -> dict:
+    """Run the matcher and return {"status", "proposals", "rejected", "summary"}. Never raises.
+
+    status: "no_candidates" (no LLM call), "ok", or "failed" (invalid output after one retry).
+    Each proposal: {"offer_item_id", "rank", "quantity", "reason", "distance_km"}.
+    """
+    if need.get("urgency") == "red":
+        raise ValueError("red needs are never matched (rule 2)")
+    if not candidates:
+        return {"status": "no_candidates", "proposals": [], "rejected": [], "summary": "No offer within range"}
+    by_id = {c["id"]: c for c in candidates}
+    # Conditions and units come from untrusted messages, so tags are neutralised like message text.
+    need_json = json.dumps(_need_view(need), ensure_ascii=False)
+    cand_json = json.dumps([_offer_view(c) for c in candidates], ensure_ascii=False)
+    content = (f"<need>{guardrails.strip_tags(need_json)}</need>\n"
+               f"<candidates>{guardrails.strip_tags(cand_json)}</candidates>")
+    messages = [{"role": "user", "content": content}]
+    error = ""
+    for _attempt in range(2):
+        try:
+            response = _client().messages.create(
+                model=MATCHER_MODEL, max_tokens=2048, system=_system_prompt(),
+                output_config={"effort": LLM_EFFORT, "format": {"type": "json_schema", "schema": _OUTPUT_SCHEMA}},
+                messages=messages,
+            )
+        except anthropic.APIError as err:
+            error = f"API error: {type(err).__name__}"
+            continue
+        store.log_llm_call(need["message_id"], "match", MATCHER_MODEL,
+                           response.usage.input_tokens, response.usage.output_tokens)
+        text = next((b.text for b in response.content if b.type == "text"), "")
+        try:
+            if response.stop_reason in ("refusal", "max_tokens"):
+                raise ValueError(f"stop_reason {response.stop_reason}")
+            ranking = _Ranking.model_validate_json(text)
+            _validate(ranking, set(by_id))
+        except (ValidationError, ValueError) as err:
+            error = str(err)[:300]
+            messages = messages[:1] + [
+                {"role": "assistant", "content": text or "(no output)"},
+                {"role": "user", "content": f"That output was not valid: {error}. Return the corrected JSON only."},
+            ]
+            continue
+        proposals = [{
+            "offer_item_id": pick.offer_id, "rank": i + 1, "reason": pick.reason,
+            "quantity": min(_open_quantity(need), _remaining(by_id[pick.offer_id])),
+            "distance_km": by_id[pick.offer_id]["distance_km"],
+        } for i, pick in enumerate(ranking.matches)]
+        return {"status": "ok", "proposals": proposals,
+                "rejected": [r.model_dump() for r in ranking.rejected], "summary": ranking.summary}
+    return {"status": "failed", "proposals": [], "rejected": [], "summary": f"matcher failed, review manually ({error})"}
+
+
+def propose_matches(need: dict, candidate_offers: list[dict]) -> list[dict]:
+    """Up to 3 ranked proposals for one need (AGENTS.md contract). Red needs are never passed in."""
+    if need.get("urgency") == "red":
+        raise ValueError("red needs are never matched (rule 2)")
+    return rank(need, candidate_offers)["proposals"]

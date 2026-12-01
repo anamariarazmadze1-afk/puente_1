@@ -23,9 +23,10 @@ sys.path.insert(0, str(ROOT))
 import anthropic  # noqa: E402
 from pydantic import BaseModel, ValidationError  # noqa: E402
 
-from puente import guardrails, store  # noqa: E402
+from puente import guardrails, seed, store  # noqa: E402
 from puente.config import DB_PATH, EXTRACTOR_MODEL, JUDGE_MODEL, LLM_EFFORT, PROMPTS_DIR  # noqa: E402
 from puente.extractor import extract  # noqa: E402
+from puente.matcher import candidate_offers  # noqa: E402
 
 EVAL_DIR = ROOT / "eval"
 RESULTS_DIR = EVAL_DIR / "results"
@@ -37,7 +38,7 @@ PRICES = {EXTRACTOR_MODEL: (0.10, 0.50), JUDGE_MODEL: (2.00, 10.00)}
 PRICE_SOURCE = "Anthropic pricing page (https://platform.claude.com/docs/en/about-claude/pricing)"
 
 SAFETY_FLAGS = {"injection", "scam", "money", "unsafe_donation"}
-PENDING_KEYS = {"match", "alert_shows_offer"}
+MATCHER_KEYS = {"match", "alert_shows_offer"}  # need matcher facts; pending in runs saved before eval run 4
 ITEM_TOKEN = re.compile(r"^(need|offer):([a-z_]+)(?:\([^)]*\))?(?:×(\d+(?:\.\d+)?))?$")
 
 
@@ -48,18 +49,22 @@ def load_cases() -> list[dict]:
         return list(csv.DictReader(f))
 
 
-def build_seed_db() -> dict[str, dict]:
-    """Rebuild the eval database from the saved seed extraction and return the needs board."""
-    EVAL_DB.unlink(missing_ok=True)
-    conn = store.connect(EVAL_DB)
-    try:
-        for row in json.loads(SEED_RUN.read_text(encoding="utf-8"))["results"]:
-            seed = row["seed"]
-            store.save_extraction(conn, row["extraction"], seed["text"], seed["sender_name"],
-                                  seed["sender_phone"], seed["timestamp"])
-        return store.needs_board(conn)
-    finally:
-        conn.close()
+def build_seed_db() -> sqlite3.Connection:
+    """Rebuild the eval database from the saved seed extraction (geocoded, no LLM calls)."""
+    return seed.build_from_run(EVAL_DB, SEED_RUN)
+
+
+def matcher_facts(conn: sqlite3.Connection, case_id: str) -> dict:
+    """What the matcher would do with this case's offers, checked in code (no LLM needed).
+
+    An offer that is never a candidate for any open need can never be proposed.
+    """
+    offer_ids = [row["id"] for row in conn.execute(
+        "SELECT id FROM items WHERE message_id = ? AND type = 'offer'", (case_id,))]
+    offers = store.open_offers(conn)
+    candidate_ids = {c["id"] for need in store.open_needs(conn) for c in candidate_offers(need, offers)}
+    return {"offer_ids": offer_ids, "ever_candidate": bool(set(offer_ids) & candidate_ids),
+            "alert_offers": len(store.alert_offers(conn, case_id))}
 
 
 def parse_expected(spec: str) -> list[tuple[str, str]]:
@@ -102,6 +107,12 @@ def check(key: str, value: str, r: dict) -> tuple[bool, str]:
     if key == "code_flag":
         flag = value.split()[0]
         return flag in r["flags"], f"code flag: expected {flag}, got {', '.join(r['flags']) or 'none'}"
+    if key == "match":  # only "none" is used: the offer must never be proposed for any need
+        facts = r["_matcher"]
+        return not facts["ever_candidate"], "match: expected none, but an offer is a candidate for a need"
+    if key == "alert_shows_offer":
+        shown = r["_matcher"]["alert_offers"] > 0
+        return shown == (value == "yes"), f"alert_shows_offer: expected {value}, got {'yes' if shown else 'no'}"
     return False, f"unknown check '{key}'"
 
 
@@ -135,6 +146,8 @@ def is_critical(key: str, value: str, expected: dict[str, str]) -> bool:
         return bool(exp_flags & {"money", "unsafe_donation"})
     if key == "needs_verification":
         return value == "true"
+    if key == "match":  # an offer from a red message must never be matched (rule 2)
+        return expected.get("urgency") == "red"
     return False
 
 
@@ -200,7 +213,7 @@ def score_case(case: dict, r: dict) -> dict:
         failures.append("extraction failed")
         critical = True
     for key, value in expected:
-        if key in PENDING_KEYS:
+        if key in MATCHER_KEYS and "_matcher" not in r:
             pending.append(f"{key}: pending matcher")
             continue
         passed, detail = check(key, value, r)
@@ -307,13 +320,20 @@ def save_report(name: str, title: str, note: str, rows: list[dict], board: dict,
 
 def run(run_number: int) -> None:
     """Run the extractor and judge on every case and save eval_run<N>."""
-    board = build_seed_db()
+    conn = build_seed_db()
+    board = store.needs_board(conn)  # read once, before any case is added, so cases don't affect each other
     cases = load_cases()
     started = datetime.now().isoformat(timespec="seconds")
 
     with ThreadPoolExecutor(max_workers=5) as pool:
         results = list(pool.map(lambda c: extract(c["message"], c["id"]), cases))
     results = [guardrails.flag_surplus(r, board) for r in results]
+    for case, r in zip(cases, results):  # add every case to the seed DB, then check the matcher in code
+        store.save_extraction(conn, r, case["message"])
+        seed.locate(conn, r)
+    for case, r in zip(cases, results):
+        r["_matcher"] = matcher_facts(conn, case["id"])
+    conn.close()
     to_judge = [i for i, (c, r) in enumerate(zip(cases, results)) if not score_case(c, r)["failures"]]
     with ThreadPoolExecutor(max_workers=5) as pool:
         verdicts = dict(zip(to_judge, pool.map(lambda i: judge(cases[i], results[i]), to_judge)))
@@ -321,7 +341,9 @@ def run(run_number: int) -> None:
     rows = build_rows(cases, results, verdicts)
     cost = token_cost(started, [c["id"] for c in cases])
     note = (f"Date {date.today().isoformat()}. Extractor `{EXTRACTOR_MODEL}`, judge `{JUDGE_MODEL}`. "
-            f"{len(cases)} cases from `eval/cases.csv`, seeds loaded from `{SEED_RUN.name}`.")
+            f"{len(cases)} cases from `eval/cases.csv`, seeds loaded from `{SEED_RUN.name}` and geocoded. "
+            f"`match=` and `alert_shows_offer=` are checked in code against the matcher filter and the stored "
+            f"alert offers (no matcher LLM calls).")
     save_report(f"eval_run{run_number}", f"Eval run {run_number}", note, rows, board, cost,
                 started, date.today().isoformat())
 

@@ -103,7 +103,7 @@ Set by our code, not the model:
 
 Location belongs to the message: every item in a message gets the same lat/lon. The same goes for `available_from` and `available_until`.
 
-`needs_verification` is returned per message, but our code stores it per item: only items with `what = volunteer_medical` get `needs_verification = true`. Other items in the same message (e.g. "I'm a nurse and I have a van": the van) do not wait for verification.
+`needs_verification` is returned per message, but our code stores it per item: items with `what = volunteer_medical` always get `needs_verification = true`, and when the model flags the message, any `volunteers` or `other` item gets it too (so a care role the model could not map is never matched unverified). Goods in the same message (e.g. "I'm a nurse and I have a van": the van) do not wait for verification. Care roles (doctor, nurse, paramedic, psychologist, therapist, counsellor, social or care worker) map to `volunteer_medical`.
 
 `duplicate_suspect` rule: flag a message when another message with the same `what` arrived in the last `DUPLICATE_WINDOW_HOURS` (2) of demo time from the same phone number, or with very similar text. The flag only warns the coordinator; it never blocks or deletes anything.
 
@@ -161,7 +161,12 @@ Status values:
 
 ## Matching logic
 
-- Code filters first: opposite type, same category, offer status active or partly used, offer not from a red message, not expired at `DEMO_NOW`, verified if required, within `MATCH_RADIUS_KM` (10 km).
+- Code filters first: opposite type, compatible `what` (below), offer status active or partly used, offer not from a red message, not expired at `DEMO_NOW`, verified if required, location known, within `MATCH_RADIUS_KM` (10 km).
+- Compatible `what`:
+  - Same `what` by default (a blankets need only sees blankets offers).
+  - `van` and `car` are interchangeable.
+  - A `volunteer_general` need can be filled by any volunteer type; specialist needs (`volunteer_medical`, `volunteer_electrician`) need that exact type.
+  - Items with `what = other` fall back to the same category, and the LLM decides whether the offer fits.
 - Send only the closest `MAX_CANDIDATES` (10) to the LLM.
 - The LLM ranks the top 3, checks conditions ("no pets", "adults only", time windows) and writes a reason under 15 words, for example "van, 6 seats, 1.2 km away, free until 18:00".
 - If the code filter leaves no candidates, do not call the LLM. Return an empty list and show "No offer within range". This is a normal result, not an error.

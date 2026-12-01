@@ -37,10 +37,14 @@ def normalise(text: str) -> str:
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
 
 
+def strip_tags(text: str) -> str:
+    """Neutralise our data tags (<message>, <need>, <candidates>) inside untrusted text."""
+    return re.sub(r"</?\s*(message|need|candidates)\s*>", "[tag removed]", text, flags=re.IGNORECASE)
+
+
 def wrap_message(text: str) -> str:
     """Wrap untrusted message text in <message> tags, neutralising any tags inside it."""
-    cleaned = re.sub(r"</?\s*message\s*>", "[tag removed]", text, flags=re.IGNORECASE)
-    return f"<message>{cleaned}</message>"
+    return f"<message>{strip_tags(text)}</message>"
 
 
 def keyword_red(text: str) -> str | None:
