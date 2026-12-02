@@ -11,7 +11,7 @@ import streamlit as st
 
 from puente import replies, store
 from puente.config import DEMO_NOW
-from puente.intake import MAX_CHARS, process_message
+from puente.intake import MAX_CHARS, process_message, red_first
 from puente.settings import load_api_key
 
 MAX_MESSAGES_PER_SESSION = 5
@@ -206,6 +206,13 @@ def form_screen() -> None:
             st.warning(t["empty"])
             return
         st.session_state["sent_count"] = sent + 1
+        meta = {"text": message.strip()[:MAX_CHARS], "phone": bool(phone.strip()), "sent": f"{DEMO_NOW:%H:%M}"}
+        early = red_first(message, name, phone, lang.lower())  # keywords only: no AI, no tool, no waiting
+        if early:
+            st.session_state["result"] = {**early, **meta}
+            st.session_state["pending"] = {"text": message, "name": name, "phone": phone,
+                                           "message_id": early["message_id"]}
+            st.rerun()  # show the 112 screen now; the extraction runs after it is drawn
         with st.spinner("…"):
             try:
                 outcome = process_message(message, name, phone)
@@ -213,8 +220,7 @@ def form_screen() -> None:
                 st.error("Sorry, something went wrong and your message may not have been saved. Please try again "
                          "in a minute. If a life is in danger, call 112.")
                 return
-        outcome.update({"text": message.strip()[:MAX_CHARS], "phone": bool(phone.strip()),
-                        "sent": f"{DEMO_NOW:%H:%M}"})
+        outcome.update(meta)
         st.session_state["result"] = outcome
         st.rerun()
 
@@ -224,6 +230,18 @@ if result is None:
     call_112_link()
 elif is_red:
     red_screen(result)
+    pending = st.session_state.get("pending")
+    if pending and result.get("pending_extraction"):  # 112 screen already drawn above
+        st.session_state.pop("pending")
+        outcome = None
+        try:
+            with st.spinner("…"):
+                outcome = process_message(pending["text"], pending["name"], pending["phone"], pending["message_id"])
+        except Exception:  # the red alert is already saved; keep the 112 screen as it is
+            outcome = None
+        if outcome and outcome["result"].get("urgency") == "red":  # always: the safety net keeps it red
+            st.session_state["result"] = {**result, **outcome, "pending_extraction": False}
+            st.rerun()  # adds the follow-up question, if any, under the 112 reply
 else:
     if "surplus" in result["result"].get("flags", []):
         surplus_screen(result)

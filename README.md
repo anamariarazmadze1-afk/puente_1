@@ -46,12 +46,13 @@ On Streamlit Community Cloud, put the same three values in the app's secrets ins
 
 ```powershell
 python tests/test_store_matches.py      # offline checks of the store, matcher filter and notifications (no API calls)
+python tests/test_extractor_tool.py     # offline checks of the geocode tool loop and the red-first form path
 python scripts/test_api.py              # one small API call to check the key works
 python eval/run_eval.py --run 7         # full eval: extractor + judge on eval/cases.csv, saves eval/results/eval_run7.*
 python eval/run_eval.py --rescore 6     # re-score a saved run, no API calls
 ```
 
-The eval uses 15 new cases (not the seeds) and the rubric in [eval/rubric.md](eval/rubric.md). The latest run (run 6) scored 0.96 weighted and passed; results are in [eval/results/](eval/results/).
+The eval uses 15 new cases (not the seeds) and the rubric in [eval/rubric.md](eval/rubric.md). The latest run (run 7, with the v1.5 geocode tool) scored 0.93 weighted and passed; results are in [eval/results/](eval/results/).
 
 ## Folder structure
 
@@ -63,7 +64,7 @@ pages/
 puente/
   config.py             constants: demo clock, towns, match radius, models, item list
   settings.py           secrets: Streamlit secrets first, .env locally
-  extractor.py          LLM: message -> structured data (schema-checked)
+  extractor.py          LLM: message -> structured data (schema-checked), with the geocode tool loop
   matcher.py            code filter + LLM ranking of candidate offers, run summary
   guardrails.py         input wrapping, red keyword safety net, code-set flags
   store.py              SQLite: messages, items, matches, events, tokens, LLM calls
@@ -72,6 +73,7 @@ puente/
   notify.py             simulated notification texts and confirm tokens
   seed.py               load the seed extraction into the database
   tools/geocode.py      OpenStreetMap Nominatim with a local cache, haversine distance
+  tools/geocode_tool.py the geocode_location tool the extractor model can call
 prompts/                prompt text (markdown), loaded at runtime
 data/                   seed messages and the geocode cache
 eval/                   cases, rubric, eval runner and results

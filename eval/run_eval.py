@@ -245,6 +245,9 @@ def token_cost(since: str, case_ids: list[str]) -> dict[str, dict]:
             f" WHERE timestamp >= ? AND message_id IN ({marks}) GROUP BY step, model",
             (since, *case_ids),
         ).fetchall()
+        tool_msgs = conn.execute(
+            f"SELECT COUNT(DISTINCT message_id) FROM llm_calls WHERE step = 'extract_tool'"
+            f" AND timestamp >= ? AND message_id IN ({marks})", (since, *case_ids)).fetchone()[0]
     finally:
         conn.close()
     out = {}
@@ -252,6 +255,8 @@ def token_cost(since: str, case_ids: list[str]) -> dict[str, dict]:
         price_in, price_out = PRICES[model]
         out[step] = {"model": model, "calls": calls, "input_tokens": tin, "output_tokens": tout,
                      "cost_usd": tin / 1e6 * price_in + tout / 1e6 * price_out}
+    if "extract_tool" in out:  # v1.5: how many cases called geocode_location at least once
+        out["extract_tool"]["messages"] = tool_msgs
     return out
 
 
@@ -296,11 +301,12 @@ def save_report(name: str, title: str, note: str, rows: list[dict], board: dict,
     lines += ["", f"**Weighted score: {weighted:.2f}** - **{'PASS' if passed else 'FAIL'}**", ""]
     lines += [f"- {'✓' if ok else '✗'} {label}" for label, ok in bar.items()]
     lines += ["", f"Judge refused: {', '.join(refused) if refused else 'none'}", "", "Cost:"]
-    for step in ("extract", "judge"):
+    for step in ("extract", "extract_tool", "judge"):
         c = cost.get(step)
         if c:
             lines.append(f"- {step}: `{c['model']}`, {c['calls']} calls, {c['input_tokens']} in / "
-                         f"{c['output_tokens']} out tokens, ${c['cost_usd']:.4f}")
+                         f"{c['output_tokens']} out tokens, ${c['cost_usd']:.4f}"
+                         + (f" (tool called in {c['messages']} of {len(rows)} cases)" if "messages" in c else ""))
     lines += [f"- total: ${total_cost:.4f}", "",
               f"Prices: {PRICE_SOURCE}, checked {run_date}: Haiku 5.5 $0.10 / $0.50 "
               f"(prompts up to 100K tokens) and Sonnet 5.5 $2 / $10 per 1M input / output tokens.", "",

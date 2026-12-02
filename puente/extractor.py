@@ -15,9 +15,11 @@ from puente.config import (
     CANONICAL_ITEMS, CATEGORIES, DEMO_NOW, EXTRACTOR_MODEL, ITEM_TYPES, LLM_EFFORT,
     MODEL_FLAGS, PROMPTS_DIR, URGENCIES,
 )
+from puente.tools.geocode_tool import GEOCODE_TOOL, TOOL_NAME, run_geocode_tool
 
 
 MAX_TOKENS = 4096
+MAX_TOOL_CALLS = 2  # geocode_location calls per extraction; after that the model must answer
 
 
 # --- Schema: pydantic for validation, JSON schema for the API's structured outputs ---
@@ -111,17 +113,46 @@ def _client() -> anthropic.Anthropic:
     return anthropic.Anthropic(api_key=get_secret("ANTHROPIC_API_KEY"))
 
 
-def _call_model(messages: list[dict], message_id: str) -> anthropic.types.Message:
-    response = _client().messages.create(
+def _create(messages: list[dict], tools_allowed: bool) -> anthropic.types.Message:
+    return _client().messages.create(
         model=EXTRACTOR_MODEL,
         max_tokens=MAX_TOKENS,
         system=_system_prompt(),
+        tools=[GEOCODE_TOOL],
+        tool_choice={"type": "auto" if tools_allowed else "none"},
         output_config={"effort": LLM_EFFORT, "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}},
         messages=messages,
     )
-    store.log_llm_call(message_id, "extract", EXTRACTOR_MODEL,
-                       response.usage.input_tokens, response.usage.output_tokens)
-    return response
+
+
+def _call_model(messages: list[dict], message_id: str) -> anthropic.types.Message:
+    """One extraction with the geocode tool loop: at most MAX_TOOL_CALLS tool calls, then the final JSON.
+
+    Responses that stop for a tool call are logged as step "extract_tool", the final one as "extract".
+    The caller's `messages` list is not changed.
+    """
+    convo = list(messages)
+    tool_calls = 0
+    for _round in range(MAX_TOOL_CALLS + 2):  # hard stop, even if the API misbehaves
+        response = _create(convo, tools_allowed=tool_calls < MAX_TOOL_CALLS)
+        uses = [b for b in response.content if b.type == "tool_use"]
+        step = "extract_tool" if response.stop_reason == "tool_use" and uses else "extract"
+        store.log_llm_call(message_id, step, EXTRACTOR_MODEL,
+                           response.usage.input_tokens, response.usage.output_tokens)
+        if step == "extract":
+            return response
+        results = []
+        for block in uses:
+            tool_calls += 1
+            if block.name == TOOL_NAME and tool_calls <= MAX_TOOL_CALLS:
+                content, is_error = run_geocode_tool(block.input)
+            else:
+                content, is_error = json.dumps({"error": "tool call limit reached, return the JSON now"}), True
+            results.append({"type": "tool_result", "tool_use_id": block.id, "content": content,
+                            "is_error": is_error})
+        convo = convo + [{"role": "assistant", "content": response.content},
+                         {"role": "user", "content": results}]
+    return response  # still a tool_use: _parse rejects it and extract() retries or falls back
 
 
 def _parse(response: anthropic.types.Message) -> Extraction:

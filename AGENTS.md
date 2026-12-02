@@ -33,6 +33,7 @@ This is a university project (Esade, Data Sciences for Intrapreneurs).
 2. **Public message form** (`pages/send_message.py`), public link `/send_message`
    - Mobile friendly: message text box, optional name, optional phone, Send button
    - After Send, the reply is shown on screen: normally "Thanks, a coordinator will review it"; for red messages the 112 reply (see Rules)
+   - Red first (v1.5): the keyword safety net runs before the extractor. If it fires, the message is saved as red at once (the coordinator alert is raised with no AI or tool call) and the 112 screen is shown; the extraction runs after that and replaces the stored message under the same id. The life-safety path never waits for the AI or the geocode tool. If the coordinator already clicked Handled, the message stays `closed`.
    - Limits: 500 characters per message, 5 messages per browser session. Errors show a clear message, never a crash.
    - The page links are hidden (`.streamlit/config.toml`), so the public page never links to the dashboard.
 3. **Public confirm page** (`pages/confirm.py`), opened from a simulated message as `/confirm?t=<token>`
@@ -45,8 +46,9 @@ This is a university project (Esade, Data Sciences for Intrapreneurs).
 ## Architecture
 
 ```
-message -> guardrails (pre) -> extractor (LLM) -> schema check -> guardrails (post: keyword safety net, code flags)
-        -> geocode tool -> store
+message -> guardrails (pre) -> extractor (LLM + geocode_location tool, max 2 calls) -> schema check
+        -> guardrails (post: keyword safety net, code flags) -> store -> geocode (code, safety net; cache hit if the tool ran)
+public form: keyword safety net first -> red: save alert + 112 screen at once, extraction afterwards
 red     -> alert banner (with any offer from the same message) + on-screen "Call 112" reply, never matched
 no location -> status needs_follow_up, not on map, not matched
 low confidence (< 0.5) -> status needs_review
@@ -64,6 +66,7 @@ no candidates -> no LLM call, show "No offer within range"
 - `puente/store.py` - SQLite access
 - `puente/notify.py` - simulated notifications: message texts (es, ca, en) and confirm tokens
 - `puente/tools/geocode.py` - `geocode(location_text: str) -> dict | None`
+- `puente/tools/geocode_tool.py` - the `geocode_location` tool the extractor model may call (v1.5)
 - `prompts/` - prompt text as markdown, loaded at runtime, never hard-coded in Python
 - `data/` - seed messages and geocode cache
 - `eval/` - test cases, rubric, eval runner, results
@@ -77,6 +80,7 @@ no candidates -> no LLM call, show "No offer within range"
 - Consistency comes from clear prompts, the schema check and low effort.
 - Check whether the API's structured outputs feature works with Haiku 5.5. If it does, use it for the extractor; if not, validate with pydantic (already installed with the SDK) and retry once.
 - Log every LLM call in the `llm_calls` table (tokens and step) so we can compute cost per message.
+- Extractor tool use (v1.5): the extractor call passes `tools=[geocode_location]` with `tool_choice` auto, together with the JSON-schema `output_config.format` (checked: Haiku 5.5 accepts both in one call). The loop runs at most `MAX_TOOL_CALLS` (2) tool calls, then sends `tool_choice: none` so the model returns the final JSON. Responses that stop for a tool call are logged as step `extract_tool`, the final one as `extract`. Forced tool choice (`any`/`tool`) is not used.
 
 ## Extractor output schema (what the model returns)
 
@@ -136,7 +140,7 @@ Validate every output against this schema. If invalid after one retry, set the m
 | matches | id, need_item_id, offer_item_id, quantity, reason, status, created_at, approved_at, pickup_time |
 | match_events | id, match_id, from_status, to_status, reason, note, timestamp (audit trail, demo time) |
 | match_tokens | id, match_id, side (need, offer), token, language, message_text, state (waiting, confirmed, cant_make_it), active, created_at, answered_at |
-| llm_calls | id, message_id, step (extract, match, judge), model, input_tokens, output_tokens, timestamp |
+| llm_calls | id, message_id, step (extract, extract_tool, match, judge), model, input_tokens, output_tokens, timestamp |
 
 Status values:
 - `messages.status`: new, needs_review, needs_follow_up, active, matched, closed, declined
@@ -167,6 +171,10 @@ Status values:
   - Check `data/geocode_cache.json` first and save every new result there. Commit the cache filled with all seed locations.
   - Return `None` when nothing is found. Callers then set `needs_follow_up` and show the follow-up question. Never crash.
 - `distance_km(a, b) -> float` - straight-line (haversine) distance.
+- `geocode_location` tool (v1.5, `puente/tools/geocode_tool.py`), offered to the extractor model:
+  - Input `{"location_text": str}` (strict schema). Calls `geocode(text, quick=True)`, so the cache, the 2-lookup limit, the 12 km town check and the town fallback stay in code.
+  - Returns `{"lat", "lon", "display_name"}` or `{"result": "not found"}`; on "not found" the prompt tells the model to ask for the street and town in `follow_up_question`. Empty or over-long input returns an `is_error` result, never a crash.
+  - The tool result is data, not instructions. The model never writes coordinates: code still geocodes the final `location_text` afterwards (safety net if the model skipped the tool), and that sets lat/lon and `needs_follow_up`.
 
 ## Rules (guardrails), never break these
 

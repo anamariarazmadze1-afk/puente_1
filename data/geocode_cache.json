@@ -1,4 +1,10 @@
 {
+ "Ajuntament de Sedaví, Sedaví, Spain": {
+  "display_name": "Ajuntament de Sedaví, 5, Plaça d'en Jaume I el Conqueridor, Sant Climent, Sedaví, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46910, España",
+  "lat": 39.4249375,
+  "lon": -0.3855652,
+  "municipality": "Sedaví"
+ },
  "Alboraia, Valencia, Spain": {
   "display_name": "Alboraia / Alboraya, l'Horta Nord, València / Valencia, Comunitat Valenciana, 46120, España",
   "lat": 39.5010119,
@@ -30,6 +36,13 @@
   "display_name": "Avinguda del Port, el Grau, Poblats Marítims, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46024, España",
   "lat": 39.4601468,
   "lon": -0.3332712
+ },
+ "Ayuntamiento, Benetússer, Spain": null,
+ "Benetusser, Valencia, Spain": {
+  "display_name": "Benetússer, l'Horta Sud, València / Valencia, Comunitat Valenciana, España",
+  "lat": 39.4228928,
+  "lon": -0.3974783,
+  "municipality": "Benetússer"
  },
  "Benetússer, Spain": {
   "display_name": "Benetússer, l'Horta Sud, València / Valencia, Comunitat Valenciana, España",
@@ -170,10 +183,22 @@
   "lat": 39.5680797,
   "lon": -1.2051604
  },
+ "Valencia area, Spain": {
+  "display_name": "Centro de Control de Área Terminal de Valencia (TACC), Quart de Poblet, l'Horta Sud, València / Valencia, Comunitat Valenciana, España",
+  "lat": 39.4796125,
+  "lon": -0.4753412,
+  "municipality": "Quart de Poblet"
+ },
  "Valencia city, Spain": {
   "display_name": "Decathlon City Valencia, Carrer de Ciril Amorós, el Pla del Remei, l'Eixample, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46004, España",
   "lat": 39.4686121,
   "lon": -0.3681312
+ },
+ "Valencia city, Valencia, Spain": {
+  "display_name": "Decathlon City Valencia, Carrer de Ciril Amorós, el Pla del Remei, l'Eixample, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46004, España",
+  "lat": 39.4686121,
+  "lon": -0.3681312,
+  "municipality": "València"
  },
  "Valencia, Spain": {
   "display_name": "València, Comarca de València, València / Valencia, Comunitat Valenciana, España",
@@ -211,9 +236,21 @@
   "lon": -0.3550707,
   "municipality": "Almàssera"
  },
+ "centro de salud, Alfafar, Spain": {
+  "display_name": "Centro de Salud, 6, Plaça Poeta Miguel Hernández, Barri de l'Orba, Alfafar, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46910, España",
+  "lat": 39.4183356,
+  "lon": -0.3997028,
+  "municipality": "Alfafar"
+ },
  "cerca del polideportivo, Sedaví, Spain": null,
  "escala, Picanya, prop de la plaça, Spain": null,
  "escala, near the square, Picanya, Spain": null,
+ "la plaça, Picanya, Spain": {
+  "display_name": "Plaça de la Tardor, el Carme, Picanya, l'Horta Sud, València / Valencia, Comunitat Valenciana, 46210, España",
+  "lat": 39.4348111,
+  "lon": -0.440891,
+  "municipality": "Picanya"
+ },
  "la plaça, Valencia, Spain": {
   "display_name": "Plaça Major, Borriana / Burriana, la Plana Baixa, Castelló / Castellón, Comunitat Valenciana, España",
   "lat": 39.8898636,
@@ -233,14 +270,22 @@
  "near the town hall, Sedaví, Spain": null,
  "near the train station, Massanassa, Spain": null,
  "next to Mercat de Russafa, Valencia, Spain": null,
+ "plaza del ayuntamiento, Valencia area, Spain": null,
  "plaza del ayuntamiento, Valencia, Spain": {
   "display_name": "Plaça de l'Ajuntament, Ciutat Vella, València, Comarca de València, València / Valencia, Comunitat Valenciana, 46002, España",
   "lat": 39.4706473,
   "lon": -0.3768264
  },
  "polideportivo, Sedaví, Spain": null,
+ "port, Catarroja, Spain": {
+  "display_name": "Séquia del Port, Catarroja, l'Horta Sud, València / Valencia, Comunitat Valenciana, España",
+  "lat": 39.3786385,
+  "lon": -0.359646,
+  "municipality": "Catarroja"
+ },
  "rotonda en Alfafar, Spain": null,
  "rotonda in Alfafar, Spain": null,
+ "rotonda, Alfafar, Spain": null,
  "roundabout (rotonda), Alfafar, Spain": null,
  "school in La Torre, Valencia, Spain": {
   "display_name": "Col·legi d'Educació Infantil i Primària Alberto Selma, 1, Carrer Serra d'Irta, Santa Magdalena de Pulpis, el Baix Maestrat, Castelló / Castellón, Comunitat Valenciana, 12597, España",
@@ -257,5 +302,6 @@
  "the town hall, Benetússer, Spain": null,
  "the town hall, Sedaví, Spain": null,
  "the train station, Massanassa, Spain": null,
+ "train station, Massanassa, Spain": null,
  "zzqx nowhereville, Valencia, Spain": null
 }

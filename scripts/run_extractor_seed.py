@@ -38,16 +38,19 @@ def items_summary(items: list[dict]) -> str:
     return "; ".join(parts)
 
 
-def token_totals(since: str) -> tuple[int, int, int]:
+def token_totals(since: str) -> tuple[int, int, int, int, int]:
+    """LLM calls and tokens of this run (steps extract and extract_tool, v1.5), plus tool use:
+    (calls, input tokens, output tokens, tool-call responses, messages that called the tool)."""
     conn = sqlite3.connect(DB_PATH)
     try:
         row = conn.execute(
-            "SELECT COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0)"
-            " FROM llm_calls WHERE step='extract' AND timestamp >= ?", (since,)
+            "SELECT COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),"
+            " SUM(step = 'extract_tool'), COUNT(DISTINCT CASE WHEN step = 'extract_tool' THEN message_id END)"
+            " FROM llm_calls WHERE step IN ('extract', 'extract_tool') AND timestamp >= ?", (since,)
         ).fetchone()
     finally:
         conn.close()
-    return row
+    return row[0], row[1], row[2], row[3] or 0, row[4]
 
 
 def md_cell(text: str) -> str:
@@ -63,14 +66,15 @@ def main() -> None:
     started = datetime.now().isoformat(timespec="seconds")
     with ThreadPoolExecutor(max_workers=5) as pool:
         results = list(pool.map(lambda s: extract(s["text"], s["id"]), seeds))
-    calls, tok_in, tok_out = token_totals(started)
+    calls, tok_in, tok_out, tool_calls, tool_msgs = token_totals(started)
     cost = tok_in / 1e6 * HAIKU_PRICE_IN + tok_out / 1e6 * HAIKU_PRICE_OUT
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     out_json = RESULTS_DIR / f"extractor_run{args.run}.json"
     out_json.write_text(json.dumps({
         "run": args.run, "started": started, "model": EXTRACTOR_MODEL,
-        "llm_calls": calls, "input_tokens": tok_in, "output_tokens": tok_out, "cost_usd": round(cost, 5),
+        "llm_calls": calls, "tool_call_responses": tool_calls, "messages_calling_tool": tool_msgs,
+        "input_tokens": tok_in, "output_tokens": tok_out, "cost_usd": round(cost, 5),
         "results": [{"seed": s, "extraction": r} for s, r in zip(seeds, results)],
     }, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -78,7 +82,9 @@ def main() -> None:
         f"# Extractor run {args.run}",
         "",
         f"Started {started}, model `{EXTRACTOR_MODEL}`, {calls} LLM calls, "
-        f"{tok_in} input / {tok_out} output tokens, about ${cost:.4f}.",
+        f"{tok_in} input / {tok_out} output tokens, about ${cost:.4f} "
+        f"(${cost / len(seeds):.5f} per message). The model called geocode_location in {tool_msgs} of "
+        f"{len(seeds)} messages ({tool_calls} tool-call responses, step extract_tool).",
         "",
         "| id | text | urgency | items | flags | follow-up | status |",
         "|---|---|---|---|---|---|---|",
