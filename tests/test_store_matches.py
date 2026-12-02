@@ -346,7 +346,31 @@ def main() -> None:
         check("links close when the match fails", store.token_view(conn, third[1]["token"]), ("invalid", None))
         conn.close()
 
-    total = 31 + 13 + 1 + 5 + 27 + 25
+    # 12. v1.6: unverified offers are left off the needs board; "Needs waiting" counts needs, not proposals.
+    with tempfile.TemporaryDirectory() as tmp:
+        conn = store.connect(Path(tmp) / "test.db")
+        doctor = item("offer", "volunteer_medical", 1)
+        doctor.update(category="volunteers", needs_verification=True)
+        store.save_extraction(conn, message("v_offer", [doctor]), "test")
+        store.save_extraction(conn, message("v_need", [dict(item("need", "volunteer_medical", 1),
+                                                            category="volunteers")]), "test")
+        check("unverified offer not counted", store.needs_board(conn)["volunteer_medical"]["offer_left"], 0)
+        check("need with only an unverified offer is Needed",
+              store.needs_board(conn)["volunteer_medical"]["level"], "Needed")
+        with conn:
+            conn.execute("UPDATE items SET verified = 1 WHERE message_id = 'v_offer'")
+        check("verified offer counted", store.needs_board(conn)["volunteer_medical"]["offer_left"], 1)
+
+        for mid, it in [("w_need", item("need", "water", 4)), ("w_off1", item("offer", "water", 2)),
+                        ("w_off2", item("offer", "water", 3))]:
+            store.save_extraction(conn, message(mid, [it]), "test")
+        store.save_proposals(conn, item_id(conn, "w_need"),
+                             [{"offer_item_id": item_id(conn, "w_off1"), "quantity": 2, "reason": "t"},
+                              {"offer_item_id": item_id(conn, "w_off2"), "quantity": 3, "reason": "t"}])
+        check("two proposals, one need waiting", store.counters(conn)["needs_waiting"], 1)
+        conn.close()
+
+    total = 31 + 13 + 1 + 5 + 27 + 25 + 4
     print(f"{total - len(failures)}/{total} checks pass")
     for f in failures:
         print("FAIL", f)

@@ -17,6 +17,7 @@ import streamlit as st
 from streamlit_folium import st_folium
 
 from puente import matcher, notify, seed, store
+from puente.branding import logo_svg
 from puente.config import DEMO_NOW, ROOT
 from puente.settings import get_secret, load_api_key
 from puente.tools.geocode import distance_km
@@ -86,10 +87,7 @@ CSS = f"""
 </style>
 """
 
-LOGO_SVG = (  # Material "link" icon, white on the teal logo tile
-    '<svg width="24" height="24" viewBox="0 0 24 24" fill="#FFFFFF" aria-hidden="true"><path d="M3.9 12c0-1.71 '
-    '1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v'
-    '1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg>')
+LOGO_SVG = logo_svg()  # shared with the public pages (puente/branding.py)
 
 st.set_page_config(page_title="Puente | Coordinator", page_icon="🌉", layout="wide")
 load_api_key()
@@ -118,9 +116,24 @@ def item_name(what: str) -> str:
     return what.replace("_", " ").replace("volunteer ", "volunteer: ").capitalize()
 
 
+SINGULAR = {"people": "person", "children": "child"}
+
+
+def unit_word(quantity, unit: str | None) -> str:
+    """'units' -> 'unit' when the quantity is 1 (v1.6 copy fix); other quantities keep the plural."""
+    unit = unit or "units"
+    if quantity != 1:
+        return unit
+    if unit in SINGULAR:
+        return SINGULAR[unit]
+    return unit[:-1] if unit.endswith("s") and len(unit) > 3 else unit
+
+
 def label(what: str, quantity, unit) -> str:
+    if quantity is None and what.startswith("volunteer"):  # always show a count for volunteers
+        quantity, unit = 1, unit or "people"
     qty = "" if quantity is None else f" ×{quantity:g}"
-    return f"{item_name(what)}{qty}{f' {unit}' if unit and quantity is not None else ''}"
+    return f"{item_name(what)}{qty}{f' {unit_word(quantity, unit)}' if unit and quantity is not None else ''}"
 
 
 def hhmm(timestamp: str | None) -> str:
@@ -223,8 +236,16 @@ def jitter(key: str) -> tuple[float, float]:
     return (digest[0] - 128) / 128 * 0.001, (digest[1] - 128) / 128 * 0.0013
 
 
+def marker_html(colour: str, glyph: str, round_marker: bool) -> str:
+    """A small unlabelled pin (v1.6): round for needs, square for offers. The label is in the hover tooltip."""
+    radius = "999px" if round_marker else "5px"
+    return (f'<div style="width:22px;height:22px;border-radius:{radius};background:{colour};color:#fff;'
+            f'border:2px solid #fff;box-shadow:0 1px 3px rgba(13,26,38,.35);display:flex;align-items:center;'
+            f'justify-content:center;font:700 12px sans-serif;transform:translate(-11px,-11px)">{glyph}</div>')
+
+
 def pin_html(colour: str, border: str, glyph: str, text: str, round_marker: bool, bold: bool = False) -> str:
-    """A labelled pin like the design: round marker for needs, square for offers, always a text label."""
+    """A labelled pin like the design, kept for red alerts so they stay readable at a glance."""
     radius = "999px" if round_marker else "5px"
     weight = 700 if bold else 600
     return (f'<div style="display:inline-flex;align-items:center;gap:5px;background:#fff;border:2px solid {border};'
@@ -255,6 +276,15 @@ def draw_lines(fmap: folium.Map, lines: list[dict]) -> None:
                         color=colour, weight=weight, dash_array=dash, opacity=0.85, tooltip=text).add_to(fmap)
 
 
+def visible_lines(lines: list[dict]) -> list[dict]:
+    """Approved, confirmed and done lines always; proposed lines only for the need the coordinator selected
+    in the queue ("Show options on map") or for the needs of the message open in the detail panel."""
+    need_id, message_id = st.session_state.get("map_need"), st.session_state.get("open_message")
+    return [m for m in lines if m["status"] != "proposed"
+            or (need_id is not None and m["need_item_id"] == need_id)
+            or (message_id is not None and m["need_message"] == message_id)]
+
+
 def build_map(items: list[dict], alerts: list[dict], focus: tuple[float, float] | None,
               lines: list[dict] | None = None) -> folium.Map:
     # scrollWheelZoom off: scrolling the dashboard over the map must not zoom it (use the +/- buttons)
@@ -280,7 +310,7 @@ def build_map(items: list[dict], alerts: list[dict], focus: tuple[float, float] 
             colour, border, glyph = BLUE, BLUE, "+"
             text += " (unverified)" if unverified else ""
         folium.Marker([it["lat"] + dlat, it["lon"] + dlon], tooltip=text,
-                      icon=folium.DivIcon(html=pin_html(colour, border, glyph, text, is_need), icon_size=(1, 1))
+                      icon=folium.DivIcon(html=marker_html(colour, glyph, is_need), icon_size=(1, 1))
                       ).add_to(fmap)
     for alert in alerts:
         if alert["lat"] is None:
@@ -302,14 +332,29 @@ def header(counts: dict) -> None:
     clock.markdown(f'<span class="puente-clock">🕙 Demo clock <b>{DEMO_NOW:%b} {DEMO_NOW.day}, '
                    f'{DEMO_NOW:%H:%M}</b></span>', unsafe_allow_html=True)
     with c_new, st.container(key="counter_new"):
-        st.metric(":material/inbox: New messages", counts["new"])
+        st.metric(":material/inbox: Open messages", counts["new"])
     with c_red, st.container(key="counter_red_on" if counts["red"] else "counter_red"):
         st.metric(":material/warning: Red alerts", counts["red"])
     with c_pending, st.container(key="counter_pending"):
-        st.metric(":material/link: Pending matches", counts["pending"])
+        st.metric(":material/link: Needs waiting", counts["needs_waiting"])
 
 
-def red_alert(conn, alert: dict, total: int) -> None:
+def red_alerts_block(conn, alerts: list[dict]) -> None:
+    """Newest alert in full, older ones as one-line rows that expand on click; the count is shown once."""
+    if not alerts:
+        return
+    st.markdown(badge("red", "notifications", f"{len(alerts)} open red alert{'s' if len(alerts) != 1 else ''}")
+                + " :gray[Newest first. Each stays until a coordinator clicks Handled.]")
+    red_alert(conn, alerts[0])
+    for alert in alerts[1:]:
+        text = " ".join((alert["text"] or "").split())
+        short = text[:70] + ("…" if len(text) > 70 else "")
+        with st.expander(f"RED ALERT {alert['id']} | {hhmm(alert['timestamp'])} | {short}",
+                         icon=":material/warning:"):
+            red_alert(conn, alert)
+
+
+def red_alert(conn, alert: dict) -> None:
     reason = alert["urgency_reason"] or ""
     keyword = re.match(r"safety net: keyword '(.+)'", reason)
     with st.container(border=True, key=f"alert_{alert['id']}"):
@@ -341,7 +386,6 @@ def red_alert(conn, alert: dict, total: int) -> None:
                 st.rerun(scope="fragment")
             note.caption("Stays pinned until a coordinator clicks Handled.")
         with right:
-            st.markdown(badge("red", "notifications", f"{total} open alert{'s' if total != 1 else ''}"))
             for offer in alert["offers"]:
                 with st.container(border=True, key=f"alertoffer_{offer['id']}"):
                     st.markdown(f"{badge('blue', 'add_box', 'Offer')} This message also offers help")
@@ -353,7 +397,8 @@ def red_alert(conn, alert: dict, total: int) -> None:
 def needs_board(board: dict[str, dict]) -> None:
     order = {"Needed": 0, "OK": 1, "Enough": 2}
     chips = []
-    for what, b in sorted(board.items(), key=lambda kv: (order[kv[1]["level"]], kv[0])):
+    shown = {w: b for w, b in board.items() if w != "other"}  # "Other" is not a stock item: hidden (v1.6)
+    for what, b in sorted(shown.items(), key=lambda kv: (order[kv[1]["level"]], kv[0])):
         color, icon = BOARD_CHIPS[b["level"]]
         chips.append(f":{color}-badge[:material/{icon}: **{item_name(what)}** {b['level']}]")
     with st.container(border=True, key="card_board"):
@@ -387,7 +432,7 @@ def approve_reject(conn, m: dict, key: str) -> None:
         try:
             qty = store.approve_match(conn, m["id"])
             st.session_state["queue_notice"] = (
-                "ok", f"Approved {m['need_message']} with {m['offer_message']}: {qty:g} {m['need_unit'] or 'units'} "
+                "ok", f"Approved {m['need_message']} with {m['offer_message']}: {qty:g} {unit_word(qty, m['need_unit'])} "
                       f"matched. Follow it up in the Active matches tab.")
         except ValueError as err:
             st.session_state["queue_notice"] = ("warn", f"Could not approve: {err}. Find matches again.")
@@ -411,17 +456,29 @@ def option_block(conn, m: dict, rank: int, counts: dict[int, int], key: str) -> 
     with st.container(key=f"reason_{key}_{m['id']}"):
         st.markdown(f":primary[**:material/auto_awesome: AI reason**]  \n{md(m['reason'])}")
     needed = m["need_quantity"] if m["need_quantity"] is not None else 1
-    st.caption(f"If you approve, this covers {m['quantity']:g} of the {needed:g} {m['need_unit'] or 'units'} needed.")
+    unit = m["need_unit"] or ("people" if m["need_what"].startswith("volunteer") else None)
+    st.caption(f"If you approve, this covers {m['quantity']:g} of the {needed:g} {unit_word(needed, unit)} needed.")
     approve_reject(conn, m, key)
 
 
-def need_card(conn, group: list[dict], index: int, total: int, counts: dict[int, int]) -> None:
-    """One card per need, with its options ranked 1 to 3."""
+def need_card(conn, group: list[dict], index: int, total: int, counts: dict[int, int],
+              same_as: int | None = None) -> None:
+    """One card per need, with its options ranked 1 to 3. same_as: the earlier need from the same message."""
     need = group[0]
     with st.container(border=True, key=f"card_need_{need['need_item_id']}"):
         top_l, top_r = st.columns([1.4, 1], vertical_alignment="center")
         top_l.caption(f"Need {index} of {total} | waiting since {hhmm(need['need_timestamp'])}")
         top_r.markdown(badge("gray", "format_list_numbered", f"{len(group)} option{'s' if len(group) != 1 else ''}"))
+        if same_as:
+            st.markdown(badge("violet", "call_merge", f"Same message as need {same_as}"))
+        selected = st.session_state.get("map_need") == need["need_item_id"]
+        if st.button("Hide options on map" if selected else "Show options on map", type="tertiary",
+                     icon=":material/timeline:", key=f"needmap_{need['need_item_id']}"):
+            if selected:
+                st.session_state.pop("map_need", None)
+            else:
+                st.session_state["map_need"] = need["need_item_id"]
+            st.rerun(scope="fragment")
         st.markdown(f"<span class='puente-label'>NEED</span> &nbsp;{urgency_badge(need['need_urgency'])} "
                     f"{duplicate_badge(conn, need['need_message'])}", unsafe_allow_html=True)
         st.markdown(f"**“{md(need['need_text'])}”**")
@@ -459,8 +516,12 @@ def match_queue(conn) -> None:
     counts = offer_counts(pending)
     show_all = st.session_state.get("show_all_matches", False)
     shown = groups if show_all else groups[:QUEUE_PREVIEW]
+    first_need_of: dict[str, int] = {}  # message id -> number of its first need in the queue
+    for index, group in enumerate(groups, start=1):
+        first_need_of.setdefault(group[0]["need_message"], index)
     for index, group in enumerate(shown, start=1):
-        need_card(conn, group, index, len(groups), counts)
+        first = first_need_of[group[0]["need_message"]]
+        need_card(conn, group, index, len(groups), counts, same_as=first if first != index else None)
     hidden = len(groups) - len(shown)
     if hidden and st.button(f"Show {hidden} more need{'s' if hidden != 1 else ''}", type="tertiary",
                             width="stretch"):
@@ -635,8 +696,7 @@ def live_panel() -> None:
     try:
         header(store.counters(conn))
         alerts = store.red_alerts(conn)
-        for alert in alerts:
-            red_alert(conn, alert, len(alerts))
+        red_alerts_block(conn, alerts)
         run_summary_box()  # under the red alerts, which always come first
         needs_board(store.needs_board(conn))
 
@@ -647,17 +707,20 @@ def live_panel() -> None:
             legend.markdown(" ".join([badge("red", "warning", "Red need"), badge("orange", "error", "Orange need"),
                                       badge("green", "schedule", "Green need"), badge("blue", "add_box", "Offer")]))
             focus = st.session_state.get("map_focus")
-            clicked = st_folium(build_map(store.map_items(conn), alerts, focus, store.match_lines(conn)),
+            clicked = st_folium(build_map(store.map_items(conn), alerts, focus, visible_lines(store.match_lines(conn))),
                                 key="map", height=560,
                                 use_container_width=True, returned_objects=["last_object_clicked_tooltip"])
-            st.caption("Click a pin to open the message. Needs are round, offers are square, and every pin has a text "
-                       "label. Pins in the same town are spread slightly so they don't stack. Lines join a need to "
-                       "its offer: dashed = proposed, solid = approved or confirmed, green = done. Click a line for "
-                       "details.")
+            st.caption("Hover a pin for its label, click it to open the message. Needs are round, offers are square; "
+                       "red alerts keep their label. Pins in the same town are spread slightly so they don't stack. "
+                       "Lines show approved and confirmed matches (solid) and done ones (green). Proposed options "
+                       "(dashed) appear for the need you pick with \"Show options on map\" or open in the detail panel. "
+                       "Click a line for details.")
             if st.session_state.get("line_info"):  # the last clicked line (a popup would vanish on the rerun)
                 st.info(md(st.session_state["line_info"]), icon=":material/timeline:")
-            if focus and st.button("Reset map view", type="tertiary", icon=":material/zoom_out_map:"):
+            if (focus or st.session_state.get("map_need") is not None) and st.button(
+                    "Reset map view", type="tertiary", icon=":material/zoom_out_map:"):
                 st.session_state.pop("map_focus", None)
+                st.session_state.pop("map_need", None)
                 st.rerun(scope="fragment")
         tooltip = (clicked or {}).get("last_object_clicked_tooltip")
         if tooltip and tooltip != st.session_state.get("last_click"):  # a new click, not the remembered one
@@ -961,17 +1024,34 @@ def run_summary_box() -> None:
 
 require_pin()
 
-tools_note, load_col, run_col, contacts_col = st.columns([4, 1.2, 1.2, 1.2], vertical_alignment="center")
-tools_note.caption("Coordinator tools")
-if load_col.button("Load seed messages", icon=":material/restart_alt:", width="stretch"):
-    conn = store.connect()
-    try:
-        with st.spinner("Loading seed messages…"):
-            count = seed.load_run(conn, SEED_RUN)
-        st.session_state.pop("open_message", None)
-        st.toast(f"Loaded {count} seed messages (no model calls).")
-    finally:
-        conn.close()
+with st.sidebar:
+    st.markdown("**Demo data**")
+    st.caption("Rebuild the database from the 40 seed messages (no model calls).")
+    if not st.session_state.get("confirm_load"):
+        if st.button("Load seed messages", icon=":material/restart_alt:", width="stretch"):
+            st.session_state["confirm_load"] = True
+            st.rerun()
+    else:
+        st.warning("This clears all messages. Continue?", icon=":material/warning:")
+        yes, cancel = st.columns(2)
+        if yes.button("Yes, clear", type="primary", width="stretch", key="confirm_load_yes"):
+            st.session_state.pop("confirm_load", None)
+            conn = store.connect()
+            try:
+                with st.spinner("Loading seed messages…"):
+                    count = seed.load_run(conn, SEED_RUN)
+                for key in ("open_message", "map_need", "map_focus", "line_info", "run_summary"):
+                    st.session_state.pop(key, None)
+                st.toast(f"Loaded {count} seed messages (no model calls).")
+            finally:
+                conn.close()
+            st.rerun()
+        if cancel.button("Cancel", width="stretch", key="confirm_load_no"):
+            st.session_state.pop("confirm_load", None)
+            st.rerun()
+
+tools_note, run_col, contacts_col = st.columns([5.2, 1.2, 1.2], vertical_alignment="center")
+tools_note.caption("Coordinator tools. Load seed messages is in the sidebar.")
 if run_col.button("Run matcher", icon=":material/link:", type="primary", width="stretch"):
     conn = store.connect()
     try:

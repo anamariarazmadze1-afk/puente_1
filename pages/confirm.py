@@ -10,6 +10,7 @@ import re
 import streamlit as st
 
 from puente import notify, store
+from puente.branding import logo_svg
 
 UI = {
     "en": {
@@ -51,8 +52,8 @@ CSS = """
 <style>
 .block-container { max-width: 430px; padding-top: 3rem; }
 .pf-brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; }
-.pf-logo { width: 32px; height: 32px; border-radius: 8px; background: #0B6E69; color: #FFFFFF;
-  display: flex; align-items: center; justify-content: center; font-size: 18px; }
+.pf-logo { width: 32px; height: 32px; border-radius: 8px; background: #0B6E69;
+  display: flex; align-items: center; justify-content: center; }
 </style>
 """
 
@@ -65,7 +66,8 @@ def plain(text: str | None) -> str:
 
 st.set_page_config(page_title="Puente | Confirm", page_icon="🌉", layout="centered")
 st.markdown(CSS, unsafe_allow_html=True)
-st.markdown('<div class="pf-brand"><div class="pf-logo">P</div>Puente</div>', unsafe_allow_html=True)
+st.markdown(f'<div class="pf-brand"><div class="pf-logo">{logo_svg("#FFFFFF", 20)}</div>Puente</div>',
+            unsafe_allow_html=True)
 st.divider()
 
 token = st.query_params.get("t")
@@ -75,20 +77,20 @@ conn = store.connect()
 try:
     status, view = store.token_view(conn, token)
     lang = (view or {}).get("language")
-    t = UI.get(lang, UI["en"])
+    t = UI.get(lang, UI["es"])  # Spanish by default on public pages (v1.6)
 
     if token in answered:  # this browser just answered: say thanks
         st.success(t["done_ok"] if answered[token] == "confirmed" else t["done_cant"], icon=":material/check:")
     elif status == "used":
         st.info(t["used"], icon=":material/task_alt:")
     elif status != "ok":
-        st.info(UI["en"]["invalid"] + "\n\n" + UI["es"]["invalid"], icon=":material/link_off:")
+        st.info(UI["es"]["invalid"] + "\n\n" + UI["en"]["invalid"], icon=":material/link_off:")
     else:
         st.markdown(f"## {t[view['side']]}")
         st.caption(t["drill"])
         with st.container(border=True):
             what_label = t["what_need"] if view["side"] == "need" else t["what_offer"]
-            item = notify.item_text(view["what"], view["quantity"], view["unit"], lang if lang in UI else "en")
+            item = notify.item_text(view["what"], view["quantity"], view["unit"], lang if lang in UI else "es")
             name = notify.first_name(view["other_name"]) or "-"
             st.markdown(f"**{what_label}:** {plain(item)}  \n"
                         f"**{t['with']}:** {plain(name)} ({plain(view['other_phone'] or '-')})  \n"

@@ -10,16 +10,13 @@ import re
 import streamlit as st
 
 from puente import replies, store
+from puente.branding import logo_svg
 from puente.config import DEMO_NOW
 from puente.intake import MAX_CHARS, process_message, red_first
 from puente.settings import load_api_key
 
 MAX_MESSAGES_PER_SESSION = 5
 RED = "#B42318"
-LOGO_SVG = (  # Material "link" icon
-    '<svg width="20" height="20" viewBox="0 0 24 24" fill="{fill}" aria-hidden="true"><path d="M3.9 12c0-1.71 '
-    '1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v'
-    '1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg>')
 
 # Page wording in the two languages of the switch. Replies themselves follow the message's language.
 UI = {
@@ -69,7 +66,9 @@ CSS = f"""
 .pf-hero {{ text-align: center; }}
 .pf-icon {{ width: 72px; height: 72px; border-radius: 999px; margin: 8px auto 12px; display: flex;
   align-items: center; justify-content: center; font-size: 34px; }}
-.pf-112 a {{ color: {RED} !important; font-weight: 600; }}
+.pf-112 {{ display: block; background: {RED}; color: #FFFFFF !important; text-decoration: none !important;
+  border-radius: 12px; padding: 14px 16px; text-align: center; font-size: 18px; font-weight: 700; margin: 4px 0 8px; }}
+.pf-112 small {{ display: block; font-size: 13px; font-weight: 500; opacity: .9; }}
 [class*="st-key-msgbox"], [class*="st-key-needbox"] {{ background: #EEF1F4; border-radius: 12px; padding: 12px 16px; }}
 </style>
 """
@@ -97,17 +96,19 @@ if is_red:
 # --- Top bar: brand + language switch ---
 with st.container(key="topbar"):
     brand, switch = st.columns([2, 1.2], vertical_alignment="center")
-brand.markdown(f'<div class="pf-brand"><div class="pf-logo">{LOGO_SVG.format(fill=RED if is_red else "#FFFFFF")}'
+brand.markdown(f'<div class="pf-brand"><div class="pf-logo">{logo_svg(RED if is_red else "#FFFFFF", 20)}'
                f'</div>Puente</div>', unsafe_allow_html=True)
-lang = switch.segmented_control("Language", ["ES", "EN"], default="EN", key="ui_lang",
-                                label_visibility="collapsed") or "EN"
+lang = switch.segmented_control("Language", ["ES", "EN"], default="ES", key="ui_lang",
+                                label_visibility="collapsed") or "ES"
 t = UI[lang]
 st.divider()
 
 
-def call_112_link() -> None:
-    st.markdown(f'<p class="pf-112" style="text-align:center">'
-                f'<a href="tel:112">📞 {t["call112"]}</a></p>', unsafe_allow_html=True)
+def call_112_banner() -> None:
+    """Red tap-to-call banner at the top of every non-red screen (the red screen has its own big button)."""
+    tap = "Pulsa para llamar" if lang == "ES" else "Tap to call"
+    st.markdown(f'<a class="pf-112" href="tel:112">📞 {t["call112"]}<small>{tap}</small></a>',
+                unsafe_allow_html=True)
 
 
 def reset() -> None:
@@ -225,9 +226,11 @@ def form_screen() -> None:
         st.rerun()
 
 
+if not is_red:
+    call_112_banner()
+
 if result is None:
     form_screen()
-    call_112_link()
 elif is_red:
     red_screen(result)
     pending = st.session_state.get("pending")
@@ -247,4 +250,3 @@ else:
         surplus_screen(result)
     else:
         thanks_screen(result)  # normal, money, unsafe donation, or failed extraction
-    call_112_link()

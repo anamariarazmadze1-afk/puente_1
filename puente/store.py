@@ -119,11 +119,12 @@ def needs_board(conn: sqlite3.Connection) -> dict[str, dict]:
 
     Returns {what: {"open_need": float, "offer_left": float, "level": "Needed" | "OK" | "Enough"}}.
     Counts only items that are still open (status active or partly_covered) from messages that are
-    not declined or under review. Offers from red messages are left out (they are never matched).
+    not declined or under review. Offers from red messages are left out (they are never matched),
+    and so are unverified offers (v1.6): they cannot be matched until a coordinator verifies them.
     """
     rows = conn.execute(
         """
-        SELECT i.what, i.type, i.capacity_total, i.capacity_used, m.urgency,
+        SELECT i.what, i.type, i.capacity_total, i.capacity_used, i.needs_verification, i.verified, m.urgency,
                COALESCE((SELECT SUM(x.quantity) FROM matches x
                          WHERE x.need_item_id = i.id AND x.status IN ('approved', 'confirmed', 'done')), 0) AS covered
         FROM items i JOIN messages m ON m.id = i.message_id
@@ -136,7 +137,7 @@ def needs_board(conn: sqlite3.Connection) -> dict[str, dict]:
         entry = totals.setdefault(row["what"], {"open_need": 0.0, "offer_left": 0.0})
         if row["type"] == "need":
             entry["open_need"] += max(row["capacity_total"] - row["covered"], 0)
-        elif row["urgency"] != "red":
+        elif row["urgency"] != "red" and not (row["needs_verification"] and not row["verified"]):
             entry["offer_left"] += max(row["capacity_total"] - row["capacity_used"], 0)
     for entry in totals.values():
         need, offer = entry["open_need"], entry["offer_left"]
@@ -386,12 +387,13 @@ def reset_data(conn: sqlite3.Connection) -> None:
 
 
 def counters(conn: sqlite3.Connection) -> dict[str, int]:
-    """Numbers for the top bar: new messages, unhandled red alerts, pending matches."""
+    """Numbers for the top bar: open (new) messages, unhandled red alerts, needs waiting in the queue."""
     one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
     return {
         "new": one("SELECT COUNT(*) FROM messages WHERE status = 'new'"),
         "red": one("SELECT COUNT(*) FROM messages WHERE urgency = 'red' AND status != 'closed'"),
-        "pending": len(pending_matches(conn)),  # same list as the queue, so the numbers agree
+        # Needs with at least one proposal: the same number as the match queue's "N needs waiting".
+        "needs_waiting": len({m["need_item_id"] for m in pending_matches(conn)}),
     }
 
 
