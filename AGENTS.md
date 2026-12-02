@@ -17,21 +17,22 @@ This is a university project (Esade, Data Sciences for Intrapreneurs).
 ## Users and screens
 
 1. **Coordinator dashboard** (`app.py`)
-   - Red alert banner at the top for red messages, stays until "Handled" is clicked. If the red message also offers help (e.g. "I have a boat, people are trapped on Calle X"), the offer is shown inside the red alert card so the coordinator can use it immediately
+   - Red alert banner at the top for red messages, stays until "Handled" is clicked. The open-alert count is shown once; the newest alert is shown in full and older ones as one-line rows that expand on click. If the red message also offers help (e.g. "I have a boat, people are trapped on Calle X"), the offer is shown inside the red alert card so the coordinator can use it immediately
    - Needs board strip: per item, Needed / OK / Enough
-   - Map (Folium): needs coloured by urgency (red, orange, green), offers in blue; click a pin to see the message and extracted card
+   - Map (Folium): needs coloured by urgency (red, orange, green), offers in blue; small unlabelled pins with the label on hover (red alerts keep their label); click a pin to see the message and extracted card
    - Match queue: proposed matches with their reason and Approve / Reject buttons
    - Review list: messages with status `needs_review` or `needs_follow_up`
-   - "Load seed messages" button that rebuilds the database from scratch
+   - "Load seed messages" in the sidebar, with a confirmation step ("This clears all messages. Continue?"), rebuilds the database from scratch
    - Protected by a coordinator PIN (`COORDINATOR_PIN`). A handled red alert sets the message status to `closed`.
    - "Run matcher" replaces each need's old proposed matches; approved and rejected ones stay and are not proposed again.
    - Map pins are spread by about 100 m for display only, so pins in the same town do not stack.
-   - Map lines join a need to its offer: dashed = proposed, solid = approved or confirmed, green = done. Clicking a line shows "need -> offer, distance, status".
+   - Map lines join a need to its offer: solid = approved or confirmed, green = done, always drawn. Dashed proposed lines are drawn only for the need selected with "Show options on map" in the queue or for the message open in the detail panel. Clicking a line shows "need -> offer, distance, status".
+   - Counters: Open messages, Red alerts, Needs waiting (the same number as the match queue). When one message has two needs in the queue, the second is labelled "Same message as need N".
    - After "Run matcher", a summary box shows how many needs were checked, how many got options, and why the others did not (the AI found nothing that fits, no offer within 10 km, only unverified volunteers nearby, waiting for a location, red). Code only, no extra LLM call.
    - Active matches tab: one card per approved or confirmed match (both sides, distance, masked contacts, next step) with Confirm (pickup time HH:MM), Done and Mark failed (reason and optional note), plus its event history. Counters: Approved, Confirmed, Done, Failed. Done and failed matches are listed under "Finished".
    - "Notify both sides" (approved cards only) creates two simulated messages, one per side, in that person's language (es, ca, en; else Spanish + English), with the other side's first name and phone, the place, the pickup time if set (else "to agree by phone") and a personal confirm link. Nothing is sent: the card shows them under "Messages sent (simulated, not delivered)", phones masked unless Show contacts is on. Each side's state is shown: Waiting / Confirmed / Can't make it. Notifying again replaces both links.
 2. **Public message form** (`pages/send_message.py`), public link `/send_message`
-   - Mobile friendly: message text box, optional name, optional phone, Send button
+   - Mobile friendly: message text box, optional name, optional phone, Send button. Spanish is the default language on public pages; a red "Life in danger? Call 112" tap-to-call banner sits at the top. All pages use the same Puente logo (`puente/branding.py`).
    - After Send, the reply is shown on screen: normally "Thanks, a coordinator will review it"; for red messages the 112 reply (see Rules)
    - Red first (v1.5): the keyword safety net runs before the extractor. If it fires, the message is saved as red at once (the coordinator alert is raised with no AI or tool call) and the 112 screen is shown; the extraction runs after that and replaces the stored message under the same id. The life-safety path never waits for the AI or the geocode tool. If the coordinator already clicked Handled, the message stays `closed`.
    - Limits: 500 characters per message, 5 messages per browser session. Errors show a clear message, never a crash.
@@ -159,6 +160,7 @@ Status values:
   - **Needed**: remaining offers < open needs
   - **OK**: offers between 1x and 2x open needs
   - **Enough**: offers > 2x open needs, or offers with no open needs at all
+  - Unverified offers (`needs_verification` and not `verified`) are not counted: they cannot be matched yet. `other` is not shown on the board.
 - A new offer in the `supplies` category for an item marked Enough gets the `surplus` flag and an auto-reply thanking them and listing what is Needed.
 - Surplus applies to supplies only, because the problem Puente solves is physical donations piling up. Volunteer, transport and shelter offers are never flagged `surplus`: with no open needs they simply stay available on the map.
 

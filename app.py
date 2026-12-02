@@ -376,7 +376,9 @@ def red_alert(conn, alert: dict) -> None:
                 st.caption(f"Why red: {reason}")
             if alert["follow_up_question"]:
                 st.caption(f"Follow-up asked (after the 112 reply): {alert['follow_up_question']}")
-            handled, details, on_map, note = st.columns([1, 1.1, 1.1, 2.2], vertical_alignment="center")
+            # Flex row: buttons keep their full label and wrap on narrow screens (v1.6 polish)
+            row = st.container(horizontal=True, vertical_alignment="center", gap="small")
+            handled = details = on_map = note = row
             if handled.button("Handled", key=f"handled_{alert['id']}", type="primary", icon=":material/check:"):
                 store.mark_handled(conn, alert["id"])
                 st.rerun(scope="fragment")
