@@ -10,13 +10,13 @@ import re
 import streamlit as st
 
 from puente import replies, store
-from puente.branding import logo_svg
+from puente.branding import RED, call_112_html, logo_svg
 from puente.config import DEMO_NOW
 from puente.intake import MAX_CHARS, process_message, red_first
-from puente.settings import load_api_key
+from puente.settings import drill_mode, load_api_key
 
 MAX_MESSAGES_PER_SESSION = 5
-RED = "#B42318"
+DRILL = drill_mode()  # default on: the 112 banners show a drill notice and never dial
 
 # Page wording in the two languages of the switch. Replies themselves follow the message's language.
 UI = {
@@ -66,9 +66,6 @@ CSS = f"""
 .pf-hero {{ text-align: center; }}
 .pf-icon {{ width: 72px; height: 72px; border-radius: 999px; margin: 8px auto 12px; display: flex;
   align-items: center; justify-content: center; font-size: 34px; }}
-.pf-112 {{ display: block; background: {RED}; color: #FFFFFF !important; text-decoration: none !important;
-  border-radius: 12px; padding: 14px 16px; text-align: center; font-size: 18px; font-weight: 700; margin: 4px 0 8px; }}
-.pf-112 small {{ display: block; font-size: 13px; font-weight: 500; opacity: .9; }}
 [class*="st-key-msgbox"], [class*="st-key-needbox"] {{ background: #EEF1F4; border-radius: 12px; padding: 12px 16px; }}
 </style>
 """
@@ -78,8 +75,6 @@ RED_SCREEN_CSS = f"""
 [data-testid="stApp"], [data-testid="stHeader"] {{ background: {RED}; }}
 [data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] * {{ color: #FFFFFF; }}
 .pf-logo {{ background: #FFFFFF; }}
-[class*="st-key-call112"] a {{ background: #FFFFFF !important; border-color: #FFFFFF !important; min-height: 64px; }}
-[class*="st-key-call112"] a, [class*="st-key-call112"] a * {{ color: {RED} !important; font-size: 24px; font-weight: 700; }}
 [class*="st-key-waitbox"] {{ border: 1px solid #FFFFFF; border-radius: 12px; padding: 12px 16px; }}
 </style>
 """
@@ -105,10 +100,12 @@ st.divider()
 
 
 def call_112_banner() -> None:
-    """Red tap-to-call banner at the top of every non-red screen (the red screen has its own big button)."""
+    """Red 112 banner at the top of every non-red screen (the red screen has its own big one).
+
+    Drill mode (default): the drill notice, no link. Only with DRILL_MODE off is it a real tap-to-call link.
+    """
     tap = "Pulsa para llamar" if lang == "ES" else "Tap to call"
-    st.markdown(f'<a class="pf-112" href="tel:112">📞 {t["call112"]}<small>{tap}</small></a>',
-                unsafe_allow_html=True)
+    st.markdown(call_112_html(lang, DRILL, t["call112"], tap), unsafe_allow_html=True)
 
 
 def reset() -> None:
@@ -160,10 +157,8 @@ def red_screen(outcome: dict) -> None:
                 f'<h3 style="margin:4px 0 12px">{html.escape(second.split(".")[0])}.</h3>'
                 f'<p>{html.escape(". ".join(first.split(". ")[1:]))}<br>{html.escape(". ".join(second.split(". ")[1:]))}'
                 f'</p></div>', unsafe_allow_html=True)
-    with st.container(key="call112"):
-        st.link_button("Call 112", "tel:112", icon=":material/call:", width="stretch")
-    st.markdown("<p style='text-align:center;font-size:14px'>Tap to call | Pulsa para llamar</p>",
-                unsafe_allow_html=True)
+    st.markdown(call_112_html(lang, DRILL, "Call 112 | Llama al 112", "Tap to call | Pulsa para llamar",
+                              light=True), unsafe_allow_html=True)
     with st.container(key="waitbox"):
         st.markdown("**While you wait | Mientras esperas**  \n"
                     "Go to the highest floor. Stay out of garages, basements and underpasses.  \n"

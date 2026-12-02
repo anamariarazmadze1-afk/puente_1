@@ -10,7 +10,8 @@ import re
 import streamlit as st
 
 from puente import notify, store
-from puente.branding import logo_svg
+from puente.settings import drill_mode
+from puente.branding import call_112_html, logo_svg
 
 UI = {
     "en": {
@@ -23,6 +24,7 @@ UI = {
         "invalid": "This link is not valid any more. If you need help, send a new message or call the coordinator. "
                    "If a life is in danger, call 112.",
         "drill": "Flood drill: this is a simulation.",
+        "call112": "Life in danger? Call 112", "tap": "Tap to call",
     },
     "es": {
         "title": "Confirma, por favor", "need": "La ayuda está en camino", "offer": "Gracias por ayudar",
@@ -34,6 +36,7 @@ UI = {
         "invalid": "Este enlace ya no es válido. Si necesitas ayuda, envía un mensaje nuevo o llama al coordinador. "
                    "Si hay una vida en peligro, llama al 112.",
         "drill": "Simulacro de inundación: esto es una simulación.",
+        "call112": "¿Peligro de muerte? Llama al 112", "tap": "Pulsa para llamar",
     },
     "ca": {
         "title": "Confirma, si us plau", "need": "L'ajuda és en camí", "offer": "Gràcies per ajudar",
@@ -45,6 +48,7 @@ UI = {
         "invalid": "Aquest enllaç ja no és vàlid. Si necessites ajuda, envia un missatge nou o truca al coordinador. "
                    "Si hi ha una vida en perill, truca al 112.",
         "drill": "Simulacre d'inundació: això és una simulació.",
+        "call112": "Perill de mort? Truca al 112", "tap": "Prem per trucar",
     },
 }
 
@@ -107,5 +111,7 @@ try:
             if result == "recorded":
                 st.session_state["answered"] = {**answered, token: "cant_make_it"}
             st.rerun()
+    st.divider()  # 112 banner on every state of the page; drill mode (default) never dials
+    st.markdown(call_112_html(lang, drill_mode(), t["call112"], t["tap"]), unsafe_allow_html=True)
 finally:
     conn.close()

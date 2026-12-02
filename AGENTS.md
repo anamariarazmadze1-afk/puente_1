@@ -32,7 +32,7 @@ This is a university project (Esade, Data Sciences for Intrapreneurs).
    - Active matches tab: one card per approved or confirmed match (both sides, distance, masked contacts, next step) with Confirm (pickup time HH:MM), Done and Mark failed (reason and optional note), plus its event history. Counters: Approved, Confirmed, Done, Failed. Done and failed matches are listed under "Finished".
    - "Notify both sides" (approved cards only) creates two simulated messages, one per side, in that person's language (es, ca, en; else Spanish + English), with the other side's first name and phone, the place, the pickup time if set (else "to agree by phone") and a personal confirm link. Nothing is sent: the card shows them under "Messages sent (simulated, not delivered)", phones masked unless Show contacts is on. Each side's state is shown: Waiting / Confirmed / Can't make it. Notifying again replaces both links.
 2. **Public message form** (`pages/send_message.py`), public link `/send_message`
-   - Mobile friendly: message text box, optional name, optional phone, Send button. Spanish is the default language on public pages; a red "Life in danger? Call 112" tap-to-call banner sits at the top. All pages use the same Puente logo (`puente/branding.py`).
+   - Mobile friendly: message text box, optional name, optional phone, Send button. Spanish is the default language on public pages; a red "Life in danger? Call 112" banner sits at the top. Drill mode (`DRILL_MODE`, default on): every 112 banner and button (form, red result screen, confirm page) shows "Simulacro: en una emergencia real, esto llamaría al 112" / "Drill: in a real emergency, this would call 112" in the selected language and never dials; a real `tel:112` link only when `DRILL_MODE` is off. All 112 banners come from `branding.call_112_html`; pages never write `tel:` themselves. All pages use the same Puente logo (`puente/branding.py`).
    - After Send, the reply is shown on screen: normally "Thanks, a coordinator will review it"; for red messages the 112 reply (see Rules)
    - Red first (v1.5): the keyword safety net runs before the extractor. If it fires, the message is saved as red at once (the coordinator alert is raised with no AI or tool call) and the 112 screen is shown; the extraction runs after that and replaces the stored message under the same id. The life-safety path never waits for the AI or the geocode tool. If the coordinator already clicked Handled, the message stays `closed`.
    - Limits: 500 characters per message, 5 messages per browser session. Errors show a clear message, never a crash.
@@ -211,7 +211,7 @@ Status values:
 ## Streamlit Cloud notes
 
 - The SQLite database and any runtime writes are wiped when the cloud app restarts. "Load seed messages" must rebuild everything from `data/`.
-- The API key goes in Streamlit secrets as `ANTHROPIC_API_KEY`, never in the repo. `COORDINATOR_PIN` and `PUBLIC_BASE_URL` go there too. Locally both are read from `.env` (`puente/settings.py`).
+- The API key goes in Streamlit secrets as `ANTHROPIC_API_KEY`, never in the repo. `COORDINATOR_PIN`, `PUBLIC_BASE_URL` and `DRILL_MODE` (default on; only `0`, `false`, `off`, `no` turn it off) go there too. Locally both are read from `.env` (`puente/settings.py`).
 - SQLite runs in WAL mode with short transactions, so several people can send at once.
 - Geocoding from the public form is quick: cache first, at most 2 lookups, no retry wait. If it fails, the message is saved as `needs_follow_up`.
 

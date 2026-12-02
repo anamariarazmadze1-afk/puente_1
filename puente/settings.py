@@ -26,6 +26,12 @@ def get_secret(name: str) -> str | None:
     return os.getenv(name) or None
 
 
+def drill_mode() -> bool:
+    """DRILL_MODE (secrets or .env). On unless set to 0, false, off or no: then the 112 links really dial."""
+    value = get_secret("DRILL_MODE")
+    return (value or "").strip().lower() not in {"0", "false", "off", "no"}
+
+
 def load_api_key() -> bool:
     """Make ANTHROPIC_API_KEY available to the SDK. Returns False if it is missing."""
     return get_secret("ANTHROPIC_API_KEY") is not None
