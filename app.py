@@ -62,6 +62,9 @@ CSS = f"""
 [class*="st-key-card"], [class*="st-key-counter"], [class*="st-key-alertoffer"] {{
   background: #FFFFFF; border-radius: 12px; }}
 [class*="st-key-counter"] {{ border: 1px solid #D3D8DF; padding: 10px 14px; }}
+/* Counter labels wrap instead of being cut off with "..." on narrower windows (v1.6). */
+[class*="st-key-counter"] [data-testid="stMetricLabel"] * {{ white-space: normal !important;
+  overflow: visible !important; text-overflow: clip !important; }}
 [class*="st-key-counter_red_on"] {{ background: #FEF3F2; border-color: #FDA29B; }}
 [class*="st-key-counter_red_on"] [data-testid="stMetricValue"] {{ color: {RED}; }}
 /* Red alert banner */
@@ -326,7 +329,7 @@ def build_map(items: list[dict], alerts: list[dict], focus: tuple[float, float] 
 # --- Header, alerts, needs board ---
 
 def header(counts: dict) -> None:
-    brand, clock, c_new, c_red, c_pending = st.columns([2.4, 1.6, 1, 1, 1], vertical_alignment="center")
+    brand, clock, c_new, c_red, c_pending = st.columns([2.2, 1.5, 1.1, 1.1, 1.1], vertical_alignment="center")
     brand.markdown(f'<div class="puente-brand"><div class="puente-logo">{LOGO_SVG}</div><div><b>Puente</b><br>'
                    '<small>Crisis help matcher | Valencia flood drill</small></div></div>', unsafe_allow_html=True)
     clock.markdown(f'<span class="puente-clock">🕙 Demo clock <b>{DEMO_NOW:%b} {DEMO_NOW.day}, '
@@ -1050,7 +1053,7 @@ with st.sidebar:
             st.session_state.pop("confirm_load", None)
             st.rerun()
 
-tools_note, run_col, contacts_col = st.columns([5.2, 1.2, 1.2], vertical_alignment="center")
+tools_note, run_col, contacts_col = st.columns([3.6, 1.6, 1.6], vertical_alignment="center")
 tools_note.caption("Coordinator tools. Load seed messages is in the sidebar.")
 if run_col.button("Run matcher", icon=":material/link:", type="primary", width="stretch"):
     conn = store.connect()
