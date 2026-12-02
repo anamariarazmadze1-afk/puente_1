@@ -6,7 +6,7 @@ Life-threatening messages skip the queue: the sender is told to call 112 and the
 
 ![Coordinator dashboard: map with need-to-offer lines and the match queue](docs/screenshots/dashboard.jpg)
 
-**Live app:** _link coming after the Streamlit Community Cloud deploy_
+**Live app:** https://puente-valencia.streamlit.app/
 
 - Coordinator dashboard: `/` (needs the coordinator PIN)
 - Public message form (mobile): `/send_message`
